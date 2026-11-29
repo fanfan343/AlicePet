@@ -216,6 +216,42 @@ final class PoseController: MotionSource {
         rotateBone(.rightUpperArm, on: model, restTransforms: restTransforms, roll: 64)
         rotateBone(.leftLowerArm, on: model, restTransforms: restTransforms, yaw: -14)
         rotateBone(.rightLowerArm, on: model, restTransforms: restTransforms, yaw: 14)
+
+        switch poseMode {
+        case .stand:
+            break
+        case .sit, .afkBook, .afkTea:
+            if let hipsIdx = model.humanoid?.getBoneNode(.hips),
+               hipsIdx < model.nodes.count,
+               let rest = restTransforms[hipsIdx] {
+                model.nodes[hipsIdx].translation.y = rest.pos.y * 0.62
+                model.nodes[hipsIdx].updateLocalMatrix()
+            }
+            rotateBone(.leftUpperLeg, on: model, restTransforms: restTransforms, yaw: 5, pitch: -86)
+            rotateBone(.rightUpperLeg, on: model, restTransforms: restTransforms, yaw: -5, pitch: -86)
+            rotateBone(.leftLowerLeg, on: model, restTransforms: restTransforms, pitch: 86)
+            rotateBone(.rightLowerLeg, on: model, restTransforms: restTransforms, pitch: 86)
+            rotateBone(.leftUpperArm, on: model, restTransforms: restTransforms, pitch: -14, roll: -56)
+            rotateBone(.rightUpperArm, on: model, restTransforms: restTransforms, pitch: -14, roll: 56)
+            rotateBone(.leftLowerArm, on: model, restTransforms: restTransforms, yaw: -24, pitch: -28)
+            rotateBone(.rightLowerArm, on: model, restTransforms: restTransforms, yaw: 24, pitch: -28)
+        case .crouch:
+            if let hipsIdx = model.humanoid?.getBoneNode(.hips),
+               hipsIdx < model.nodes.count,
+               let rest = restTransforms[hipsIdx] {
+                model.nodes[hipsIdx].translation.y = rest.pos.y * 0.56
+                model.nodes[hipsIdx].updateLocalMatrix()
+            }
+            rotateBone(.spine, on: model, restTransforms: restTransforms, pitch: 18)
+            rotateBone(.leftUpperLeg, on: model, restTransforms: restTransforms, pitch: -102)
+            rotateBone(.rightUpperLeg, on: model, restTransforms: restTransforms, pitch: -102)
+            rotateBone(.leftLowerLeg, on: model, restTransforms: restTransforms, pitch: 112)
+            rotateBone(.rightLowerLeg, on: model, restTransforms: restTransforms, pitch: 112)
+        case .prone:
+            rotateBone(.hips, on: model, restTransforms: restTransforms, pitch: 85)
+            rotateBone(.spine, on: model, restTransforms: restTransforms, pitch: -20)
+            rotateBone(.head, on: model, restTransforms: restTransforms, pitch: -25)
+        }
     }
 
     // MARK: - Hand Overrides & Hair
