@@ -2,35 +2,40 @@ import AppKit
 import VRMMetalKit
 
 extension AppDelegate {
-    /// Categorized status-bar / context menu:
-    /// 1. 场景与房间  2. 姿态与表情  3. 外观与模型  4. 窗口与视角  5. 开发与测试 (Lab)
+    /// Clean 4-group macOS native menu + collapsible Advanced/Lab drawer:
+    /// 1. 空间与房间  2. 角色与外观  3. 动作与表情  4. 窗口与交互  + 高级与实验室
     func buildMenu() -> NSMenu {
         let menu = NSMenu()
 
-        let titleItem = NSMenuItem(title: "AlicePet · VRMMetalKit", action: nil, keyEquivalent: "")
-        titleItem.isEnabled = false
-        menu.addItem(titleItem)
+        let modelName = controller.model?.meta.name ?? controller.activeProfile.displayName
+        let modeLabel: String
+        if controller.isPictureWorldActive {
+            let room = controller.pictureWorldRenderer.config?.name ?? "房间"
+            let gsSuffix = controller.pictureWorldRenderer.hasActiveGaussianSplat ? " · 3DGS" : ""
+            modeLabel = "画中世界 · \(room)\(gsSuffix)"
+        } else {
+            modeLabel = "桌宠模式"
+        }
+        let headerItem = NSMenuItem(title: "\(modelName) · \(modeLabel)", action: nil, keyEquivalent: "")
+        headerItem.isEnabled = false
+        menu.addItem(headerItem)
         menu.addItem(.separator())
 
-        // 1. Scene & Room Mode (Mode A desktop pet <-> Mode B Picture-World)
-        menu.addItem(buildSceneRootItem())
-
-        // 2. Character Pose, Props, Hand Gestures & Expressions
-        menu.addItem(buildPoseAndExpressionRootItem())
-
-        // 3. Appearance & Model (Load VRM, Outfit/Hair, MToon Lighting)
-        menu.addItem(buildAppearanceRootItem())
+        // 4 daily functional groups
+        menu.addItem(buildSpaceAndRoomRootItem())
+        menu.addItem(buildCharacterAndLookRootItem())
+        menu.addItem(buildActionAndExpressionRootItem())
+        menu.addItem(buildWindowAndInteractionRootItem())
 
         menu.addItem(.separator())
 
-        // 4. High-frequency Window Toggles + Camera & Basic Switches
-        menu.addItem(makeToggleItem("鼠标穿透 (Click-Through)", action: #selector(toggleClickThrough), isOn: isClickThrough))
+        // Top-2 most frequent desktop toggles directly at root level
         menu.addItem(makeToggleItem("窗口置顶", action: #selector(toggleAlwaysOnTop), isOn: isAlwaysOnTop))
-        menu.addItem(buildViewAndBehaviorRootItem())
+        menu.addItem(makeToggleItem("鼠标穿透", action: #selector(toggleClickThrough), isOn: isClickThrough))
 
         menu.addItem(.separator())
 
-        // 5. Unified Dev & Lab Tools (Capture/VMC, ARDY, Audio LipSync, Mixer Status, Logs)
+        // Collapsible advanced / experimental / AI driver tools
         menu.addItem(buildDevAndLabRootItem())
 
         menu.addItem(.separator())
@@ -42,186 +47,188 @@ extension AppDelegate {
         return menu
     }
 
-    // MARK: - 1. 场景与房间
+    // MARK: - 1. 空间与房间
 
-    private func buildSceneRootItem() -> NSMenuItem {
-        let sceneMenu = NSMenu()
+    private func buildSpaceAndRoomRootItem() -> NSMenuItem {
+        let menu = NSMenu()
 
-        sceneMenu.addItem(makeToggleItem(
-            "透明桌宠模式（形态 A · 0 场景显存）",
-            action: #selector(exitPictureWorldMode),
-            isOn: !controller.isPictureWorldActive
-        ))
-        sceneMenu.addItem(makeToggleItem(
-            "画中模式 · 空透明房间（观察 ARDY 自由动作）",
+        if controller.isPictureWorldActive {
+            let exitItem = NSMenuItem(title: "返回桌宠模式", action: #selector(exitPictureWorldMode), keyEquivalent: "")
+            exitItem.target = self
+            menu.addItem(exitItem)
+            menu.addItem(.separator())
+        }
+
+        let createTitle = sceneBuildInProgress ? "正在从图片创建房间…" : "从图片创建房间…"
+        let createItem = NSMenuItem(title: createTitle, action: #selector(createPictureWorldFromImageSmart), keyEquivalent: "")
+        createItem.target = self
+        createItem.isEnabled = !sceneBuildInProgress
+        menu.addItem(createItem)
+
+        // Room switcher submenu
+        let switchMenu = NSMenu()
+        let discoveredScenes = discoverPictureWorldScenes()
+        for folder in discoveredScenes {
+            let item = NSMenuItem(
+                title: folder.lastPathComponent,
+                action: #selector(selectPictureWorldScene(_:)),
+                keyEquivalent: ""
+            )
+            item.target = self
+            item.representedObject = folder.path
+            item.state = (controller.pictureWorldRenderer.sceneFolderURL?.standardizedFileURL == folder.standardizedFileURL) ? .on : .off
+            switchMenu.addItem(item)
+        }
+        if !discoveredScenes.isEmpty {
+            switchMenu.addItem(.separator())
+        }
+        switchMenu.addItem(makeToggleItem(
+            "空透明舞台（零场景显存）",
             action: #selector(enterEmptyTransparentPictureWorld),
             isOn: controller.pictureWorldRenderer.isEmptyTransparentMode
         ))
+        let openDirItem = NSMenuItem(title: "打开自定义房间目录…", action: #selector(pickPictureWorldScene), keyEquivalent: "")
+        openDirItem.target = self
+        switchMenu.addItem(openDirItem)
+        menu.addItem(makeSubmenuRoot("切换房间", submenu: switchMenu))
 
-        let discoveredScenes = discoverPictureWorldScenes()
-        if !discoveredScenes.isEmpty {
-            sceneMenu.addItem(.separator())
-            for folder in discoveredScenes {
+        // Context-aware room controls (3DGS parallax & seat anchors)
+        if controller.isPictureWorldActive && !controller.pictureWorldRenderer.isEmptyTransparentMode {
+            menu.addItem(.separator())
+            if let gs = controller.pictureWorldRenderer.gaussianRendererIfLoaded,
+               gs.hasLoadedSplats || gs.isLoading {
+                let gsTitle = gs.isLoading
+                    ? "正在加载 3D 高斯视差…"
+                    : "3D 高斯立体视差（右键微拖）"
+                let gsItem = makeToggleItem(gsTitle, action: #selector(toggleGaussianParallaxMode), isOn: gs.isEnabled && gs.hasLoadedSplats)
+                gsItem.isEnabled = !gs.isLoading
+                menu.addItem(gsItem)
+            } else {
+                let attachGS = NSMenuItem(title: "加载 3D 高斯视差 (.ply / .spz)…", action: #selector(attachGaussianSplatToScene), keyEquivalent: "")
+                attachGS.target = self
+                menu.addItem(attachGS)
+            }
+
+            if let anchors = controller.pictureWorldRenderer.config?.anchors {
+                let seats = anchors.filter { $0.kind == "seat" }
+                if !seats.isEmpty {
+                    let seatMenu = NSMenu()
+                    for anchor in seats {
+                        let isSeatedHere = (controller.sceneActionController.seatedAnchor?.id == anchor.id)
+                        let isWalkingHere = (controller.sceneActionController.activeTaskIdentifier == "walking_to:\(anchor.id)")
+                        let title = isSeatedHere ? "\(anchor.label)（已就座）" : (isWalkingHere ? "\(anchor.label)（前往中…）" : anchor.label)
+                        let seatItem = NSMenuItem(title: title, action: #selector(walkToSceneSeat(_:)), keyEquivalent: "")
+                        seatItem.target = self
+                        seatItem.representedObject = anchor.id
+                        seatItem.state = (isSeatedHere || isWalkingHere) ? .on : .off
+                        seatMenu.addItem(seatItem)
+                    }
+                    menu.addItem(makeSubmenuRoot("走过去坐下", submenu: seatMenu))
+                    if controller.sceneActionController.phase != .idle {
+                        let standItem = NSMenuItem(title: "起身", action: #selector(standUpFromSceneSeat), keyEquivalent: "")
+                        standItem.target = self
+                        menu.addItem(standItem)
+                    }
+                }
+            }
+        }
+
+        return makeSubmenuRoot("空间与房间", submenu: menu)
+    }
+
+    // MARK: - 2. 角色与外观
+
+    private func buildCharacterAndLookRootItem() -> NSMenuItem {
+        let menu = NSMenu()
+
+        let openItem = NSMenuItem(title: "更换 VRM 模型…", action: #selector(openModelPanel), keyEquivalent: "o")
+        openItem.target = self
+        menu.addItem(openItem)
+
+        if controller.hasAnyOutfitControls || controller.hasHairStyleControls {
+            let outfitMenu = NSMenu()
+            for rule in controller.activeProfile.resolvedOutfitToggles where controller.isOutfitToggleSupported(rule) {
                 let item = NSMenuItem(
-                    title: "进入：\(folder.lastPathComponent)",
-                    action: #selector(selectPictureWorldScene(_:)),
+                    title: rule.title,
+                    action: #selector(toggleOutfitRule(_:)),
                     keyEquivalent: ""
                 )
                 item.target = self
-                item.representedObject = folder.path
-                item.state = (controller.pictureWorldRenderer.sceneFolderURL?.standardizedFileURL == folder.standardizedFileURL) ? .on : .off
-                sceneMenu.addItem(item)
+                item.representedObject = rule.id
+                item.state = controller.outfitState.isEnabled(rule.id) ? .on : .off
+                outfitMenu.addItem(item)
+            }
+            if controller.hasHairStyleControls {
+                if !outfitMenu.items.isEmpty {
+                    outfitMenu.addItem(.separator())
+                }
+                for style in HairStyleOption.allCases {
+                    let item = NSMenuItem(title: style.displayTitle, action: #selector(selectHairStyle(_:)), keyEquivalent: "")
+                    item.target = self
+                    item.representedObject = style.rawValue
+                    item.state = (controller.outfitState.hairStyle == style) ? .on : .off
+                    outfitMenu.addItem(item)
+                }
+            }
+            if !outfitMenu.items.isEmpty {
+                menu.addItem(makeSubmenuRoot("换装与发型", submenu: outfitMenu))
             }
         }
 
-        sceneMenu.addItem(.separator())
-        let hasCoreML = CoreMLDepthSceneBuilder.locateModels() != nil
-        let coreMLTitle = sceneBuildInProgress
-            ? "正在生成交互房间…"
-            : (hasCoreML ? "从图片新建房间 (Core ML 原生 · 零 Python)…" : "从图片新建房间 (Core ML · 需放置 .mlpackage)")
-        let coreMLItem = NSMenuItem(title: coreMLTitle, action: #selector(createPictureWorldFromImageCoreML), keyEquivalent: "")
-        coreMLItem.target = self
-        coreMLItem.isEnabled = !sceneBuildInProgress && hasCoreML
-        sceneMenu.addItem(coreMLItem)
+        menu.addItem(.separator())
 
-        let createSceneTitle = sceneBuildInProgress
-            ? "正在分析图片，生成交互房间…"
-            : "从任意图片新建交互房间… (Python MoGe-2 / 深度)"
-        let createSceneItem = NSMenuItem(title: createSceneTitle, action: #selector(createPictureWorldFromImage), keyEquivalent: "")
-        createSceneItem.target = self
-        createSceneItem.isEnabled = !sceneBuildInProgress
-        sceneMenu.addItem(createSceneItem)
-
-        let openSceneItem = NSMenuItem(title: "打开自定义画中世界目录…", action: #selector(pickPictureWorldScene), keyEquivalent: "")
-        openSceneItem.target = self
-        sceneMenu.addItem(openSceneItem)
-
-        if controller.isPictureWorldActive {
-            if let gs = controller.pictureWorldRenderer.gaussianRendererIfLoaded,
-               gs.hasLoadedSplats || gs.isLoading {
-                sceneMenu.addItem(.separator())
-                let gsTitle = gs.isLoading
-                    ? "正在加载 3D 高斯场景 (MetalSplatter)…"
-                    : "3D 高斯立体视差渲染 (\(gs.splatCount / 1000)k 高斯 · 右键微拖)"
-                let gsItem = makeToggleItem(gsTitle, action: #selector(toggleGaussianParallaxMode), isOn: gs.isEnabled && gs.hasLoadedSplats)
-                gsItem.isEnabled = !gs.isLoading
-                sceneMenu.addItem(gsItem)
-            } else if !controller.pictureWorldRenderer.isEmptyTransparentMode {
-                sceneMenu.addItem(.separator())
-                let attachGS = NSMenuItem(title: "为当前房间加载 3D 高斯 (.ply / .spz)…", action: #selector(attachGaussianSplatToScene), keyEquivalent: "")
-                attachGS.target = self
-                sceneMenu.addItem(attachGS)
-            }
-            if let anchors = controller.pictureWorldRenderer.config?.anchors, !anchors.isEmpty {
-                sceneMenu.addItem(.separator())
-                for anchor in anchors where anchor.kind == "seat" {
-                    let isSeatedHere = (controller.sceneActionController.seatedAnchor?.id == anchor.id)
-                    let isWalkingHere = (controller.sceneActionController.activeTaskIdentifier == "walking_to:\(anchor.id)")
-                    let title: String
-                    if isSeatedHere {
-                        title = "已就座保持待机 · \(anchor.label)"
-                    } else if isWalkingHere {
-                        title = "正在走去坐下 · \(anchor.label)…"
-                    } else {
-                        title = "走过去坐下 → \(anchor.label)"
-                    }
-                    let seatItem = NSMenuItem(title: title, action: #selector(walkToSceneSeat(_:)), keyEquivalent: "")
-                    seatItem.target = self
-                    seatItem.representedObject = anchor.id
-                    seatItem.state = (isSeatedHere || isWalkingHere) ? .on : .off
-                    sceneMenu.addItem(seatItem)
-                }
-                if controller.sceneActionController.phase != .idle {
-                    let standItem = NSMenuItem(title: "起身 / 取消当前移动", action: #selector(standUpFromSceneSeat), keyEquivalent: "")
-                    standItem.target = self
-                    sceneMenu.addItem(standItem)
-                }
-            }
-            sceneMenu.addItem(.separator())
-            let hintItem = NSMenuItem(title: "提示：滚轮缩放、中键平移画布，双击回到原点", action: nil, keyEquivalent: "")
-            hintItem.isEnabled = false
-            sceneMenu.addItem(hintItem)
+        let lightMenu = NSMenu()
+        for preset in LightingPreset.allCases {
+            let item = NSMenuItem(title: preset.displayTitle, action: #selector(selectLightingPreset(_:)), keyEquivalent: "")
+            item.target = self
+            item.representedObject = preset.rawValue
+            item.state = (controller.lightingPreset == preset) ? .on : .off
+            lightMenu.addItem(item)
         }
+        menu.addItem(makeSubmenuRoot("光影风格", submenu: lightMenu))
 
-        let title = controller.isPictureWorldActive
-            ? "场景与房间 (画中世界 · \(controller.pictureWorldRenderer.config?.name ?? ""))"
-            : "场景与房间 (透明桌宠)"
-        return makeSubmenuRoot(title, submenu: sceneMenu)
+        let outlineMenu = NSMenu()
+        for style in OutlineStyle.allCases {
+            let item = NSMenuItem(title: style.displayTitle, action: #selector(selectOutlineStyle(_:)), keyEquivalent: "")
+            item.target = self
+            item.representedObject = style.rawValue
+            item.state = (controller.outlineStyle == style) ? .on : .off
+            outlineMenu.addItem(item)
+        }
+        menu.addItem(makeSubmenuRoot("描边样式", submenu: outlineMenu))
+
+        return makeSubmenuRoot("角色与外观", submenu: menu)
     }
 
-    // MARK: - 2. 姿态与表情
+    // MARK: - 3. 动作与表情
 
-    private func buildPoseAndExpressionRootItem() -> NSMenuItem {
-        let rootMenu = NSMenu()
+    private func buildActionAndExpressionRootItem() -> NSMenuItem {
+        let menu = NSMenu()
 
-        // 2a. Pose & Props
+        // Base poses (only show author AFK prop modes if this model has AFK assets)
+        let hasAFKClip = controller.poseController.animationPlayer.clip(named: "afk_loop") != nil
+        let visiblePoses: [PetPoseMode] = hasAFKClip
+            ? PetPoseMode.allCases
+            : [.stand, .sit, .crouch, .prone]
+
         let poseMenu = NSMenu()
-        for mode in PetPoseMode.allCases {
-            let item = NSMenuItem(title: mode.displayTitle, action: #selector(selectPoseMode(_:)), keyEquivalent: "")
+        for mode in visiblePoses {
+            let item = NSMenuItem(title: shortPoseTitle(mode), action: #selector(selectPoseMode(_:)), keyEquivalent: "")
             item.target = self
             item.representedObject = mode.rawValue
             item.state = (controller.poseMode == mode) ? .on : .off
             poseMenu.addItem(item)
         }
-        poseMenu.addItem(.separator())
-        let autoPropItem = NSMenuItem(title: "道具显示：随姿态自动", action: #selector(selectPropOverride(_:)), keyEquivalent: "")
-        autoPropItem.target = self
-        autoPropItem.representedObject = "__auto__"
-        autoPropItem.state = (controller.manualPropOverride == nil) ? .on : .off
-        poseMenu.addItem(autoPropItem)
+        menu.addItem(makeSubmenuRoot("基础姿态", submenu: poseMenu))
 
-        let propChoices: [(String, PropSceneRenderer.ActivePropMode)] = [
-            ("单独显示：魔法书 (Book)", .bookOnly),
-            ("单独显示：下午茶套装 (Tea Set)", .teaSetOnly),
-            ("全部道具同时显示", .bookAndTea),
-            ("隐藏全部独立道具", .none),
-        ]
-        for (title, mode) in propChoices {
-            let item = NSMenuItem(title: title, action: #selector(selectPropOverride(_:)), keyEquivalent: "")
-            item.target = self
-            item.representedObject = mode.rawValue
-            item.state = (controller.manualPropOverride == mode) ? .on : .off
-            poseMenu.addItem(item)
-        }
-        rootMenu.addItem(makeSubmenuRoot("姿态与 AFK 状态 (\(controller.poseMode.displayTitle))", submenu: poseMenu))
-
-        // 2b. Hand Gestures
-        let handMenu = NSMenu()
-        let bothMenu = NSMenu()
-        let leftMenu = NSMenu()
-        let rightMenu = NSMenu()
-        for preset in HandGesturePreset.allCases {
-            let bItem = NSMenuItem(title: preset.displayTitle, action: #selector(selectBothHandGesture(_:)), keyEquivalent: "")
-            bItem.target = self
-            bItem.representedObject = preset.rawValue
-            bItem.state = (controller.leftHandGesture == preset && controller.rightHandGesture == preset) ? .on : .off
-            bothMenu.addItem(bItem)
-
-            let lItem = NSMenuItem(title: preset.displayTitle, action: #selector(selectLeftHandGesture(_:)), keyEquivalent: "")
-            lItem.target = self
-            lItem.representedObject = preset.rawValue
-            lItem.state = (controller.leftHandGesture == preset) ? .on : .off
-            leftMenu.addItem(lItem)
-
-            let rItem = NSMenuItem(title: preset.displayTitle, action: #selector(selectRightHandGesture(_:)), keyEquivalent: "")
-            rItem.target = self
-            rItem.representedObject = preset.rawValue
-            rItem.state = (controller.rightHandGesture == preset) ? .on : .off
-            rightMenu.addItem(rItem)
-        }
-        handMenu.addItem(makeSubmenuRoot("双手同步", submenu: bothMenu))
-        handMenu.addItem(makeSubmenuRoot("左手 (\(controller.leftHandGesture.rawValue))", submenu: leftMenu))
-        handMenu.addItem(makeSubmenuRoot("右手 (\(controller.rightHandGesture.rawValue))", submenu: rightMenu))
-        rootMenu.addItem(makeSubmenuRoot("手势配方", submenu: handMenu))
-
-        // 2c. Expressions
+        // Expressions & moods
         let exprMenu = NSMenu()
         let presets: [(String, VRMExpressionPreset?)] = [
-            ("Neutral (重置默认)", nil),
-            ("Happy (开心)", .happy),
-            ("Angry (生气)", .angry),
-            ("Sad (委屈)", .sad),
-            ("Relaxed (放松)", .relaxed),
+            ("自然默认", nil),
+            ("开心", .happy),
+            ("生气", .angry),
+            ("委屈", .sad),
+            ("放松", .relaxed),
         ]
         for (label, preset) in presets {
             let item = NSMenuItem(title: label, action: #selector(selectPresetMood(_:)), keyEquivalent: "")
@@ -241,116 +248,81 @@ extension AppDelegate {
                 exprMenu.addItem(item)
             }
         }
-        rootMenu.addItem(makeSubmenuRoot("表情配方 (\(controller.recipeStore.availableFaceRecipes.count) 套)", submenu: exprMenu))
+        menu.addItem(makeSubmenuRoot("表情与心情", submenu: exprMenu))
 
-        // 2d. Standard .vrma Animation Playback
-        rootMenu.addItem(.separator())
-        let playVRMAItem = NSMenuItem(title: "播放 .vrma 标准动画…", action: #selector(openVRMAPanel), keyEquivalent: "")
+        // Single-level hand gesture list
+        let handMenu = NSMenu()
+        for preset in HandGesturePreset.allCases {
+            let item = NSMenuItem(title: preset.displayTitle, action: #selector(selectBothHandGesture(_:)), keyEquivalent: "")
+            item.target = self
+            item.representedObject = preset.rawValue
+            item.state = (controller.leftHandGesture == preset && controller.rightHandGesture == preset) ? .on : .off
+            handMenu.addItem(item)
+        }
+        menu.addItem(makeSubmenuRoot("手势", submenu: handMenu))
+
+        // Standard .vrma animation
+        menu.addItem(.separator())
+        let playVRMAItem = NSMenuItem(title: "播放动作文件 (.vrma)…", action: #selector(openVRMAPanel), keyEquivalent: "")
         playVRMAItem.target = self
-        rootMenu.addItem(playVRMAItem)
+        menu.addItem(playVRMAItem)
         if controller.isVRMAActive {
             let stopVRMAItem = NSMenuItem(
-                title: "停止 .vrma 动画 (\(controller.activeVRMAName ?? "播放中"))",
+                title: "停止动作（\(controller.activeVRMAName ?? "播放中")）",
                 action: #selector(stopVRMAPlayback),
                 keyEquivalent: ""
             )
             stopVRMAItem.target = self
             stopVRMAItem.state = .on
-            rootMenu.addItem(stopVRMAItem)
+            menu.addItem(stopVRMAItem)
         }
 
-        return makeSubmenuRoot("姿态与表情", submenu: rootMenu)
+        return makeSubmenuRoot("动作与表情", submenu: menu)
     }
 
-    // MARK: - 3. 外观与模型
+    // MARK: - 4. 窗口与交互
 
-    private func buildAppearanceRootItem() -> NSMenuItem {
-        let appearanceMenu = NSMenu()
-
-        let openItem = NSMenuItem(title: "更换 VRM 模型…", action: #selector(openModelPanel), keyEquivalent: "o")
-        openItem.target = self
-        appearanceMenu.addItem(openItem)
-
-        if controller.hasAnyOutfitControls || controller.hasHairStyleControls {
-            let outfitMenu = NSMenu()
-            for rule in controller.activeProfile.resolvedOutfitToggles {
-                let supported = controller.isOutfitToggleSupported(rule)
-                let active = controller.outfitState.isEnabled(rule.id)
-                let item = NSMenuItem(
-                    title: supported ? rule.title : "\(rule.title) · 当前模型不含",
-                    action: supported ? #selector(toggleOutfitRule(_:)) : nil,
-                    keyEquivalent: ""
-                )
-                item.target = self
-                item.representedObject = rule.id
-                item.isEnabled = supported
-                item.state = (supported && active) ? .on : .off
-                outfitMenu.addItem(item)
-            }
-            if controller.hasHairStyleControls {
-                if !controller.activeProfile.resolvedOutfitToggles.isEmpty {
-                    outfitMenu.addItem(.separator())
-                }
-                for style in HairStyleOption.allCases {
-                    let item = NSMenuItem(title: style.displayTitle, action: #selector(selectHairStyle(_:)), keyEquivalent: "")
-                    item.target = self
-                    item.representedObject = style.rawValue
-                    item.state = (controller.outfitState.hairStyle == style) ? .on : .off
-                    outfitMenu.addItem(item)
-                }
-            }
-            appearanceMenu.addItem(makeSubmenuRoot("换装与发型", submenu: outfitMenu))
-        }
-
-        let lookDevMenu = NSMenu()
-        for preset in LightingPreset.allCases {
-            let item = NSMenuItem(title: preset.displayTitle, action: #selector(selectLightingPreset(_:)), keyEquivalent: "")
-            item.target = self
-            item.representedObject = preset.rawValue
-            item.state = (controller.lightingPreset == preset) ? .on : .off
-            lookDevMenu.addItem(item)
-        }
-        lookDevMenu.addItem(.separator())
-        for style in OutlineStyle.allCases {
-            let item = NSMenuItem(title: style.displayTitle, action: #selector(selectOutlineStyle(_:)), keyEquivalent: "")
-            item.target = self
-            item.representedObject = style.rawValue
-            item.state = (controller.outlineStyle == style) ? .on : .off
-            lookDevMenu.addItem(item)
-        }
-        appearanceMenu.addItem(makeSubmenuRoot("光影与描边 (MToon)", submenu: lookDevMenu))
-
-        return makeSubmenuRoot("外观与模型", submenu: appearanceMenu)
-    }
-
-    // MARK: - 4. 视角与基础开关
-
-    private func buildViewAndBehaviorRootItem() -> NSMenuItem {
+    private func buildWindowAndInteractionRootItem() -> NSMenuItem {
         let menu = NSMenu()
+
+        let camMenu = NSMenu()
         for preset in CameraViewPreset.allCases {
             let item = NSMenuItem(title: preset.displayTitle, action: #selector(selectCameraViewPreset(_:)), keyEquivalent: "")
             item.target = self
             item.representedObject = preset.rawValue
-            menu.addItem(item)
+            camMenu.addItem(item)
         }
-        let resetCamItem = NSMenuItem(title: "重置视角与平移 (或双击角色)", action: #selector(resetCamera), keyEquivalent: "")
+        camMenu.addItem(.separator())
+        let resetCamItem = NSMenuItem(title: "重置视角（或双击窗口）", action: #selector(resetCamera), keyEquivalent: "")
         resetCamItem.target = self
-        menu.addItem(resetCamItem)
+        camMenu.addItem(resetCamItem)
+        menu.addItem(makeSubmenuRoot("镜头视角", submenu: camMenu))
 
         menu.addItem(.separator())
-        menu.addItem(makeToggleItem("SpringBone 物理", action: #selector(toggleSpringBone), isOn: controller.springBoneEnabled))
-        menu.addItem(makeToggleItem("视线跟随鼠标", action: #selector(toggleEyeTracking), isOn: controller.eyeTrackingEnabled))
+        menu.addItem(makeToggleItem("头发与衣物物理", action: #selector(toggleSpringBone), isOn: controller.springBoneEnabled))
         menu.addItem(makeToggleItem("自动眨眼", action: #selector(toggleAutoBlink), isOn: controller.autoBlinkEnabled))
+        menu.addItem(makeToggleItem("视线跟随鼠标", action: #selector(toggleEyeTracking), isOn: controller.eyeTrackingEnabled))
         menu.addItem(makeToggleItem(
-            "说话手势节拍与情绪姿态",
+            "说话手势与情绪微动作",
             action: #selector(toggleSpeechGestures),
             isOn: controller.animationMixer.speechGestureLayer.enabled
         ))
 
-        return makeSubmenuRoot("视角与基础开关", submenu: menu)
+        return makeSubmenuRoot("窗口与交互", submenu: menu)
     }
 
     // MARK: - Helpers
+
+    private func shortPoseTitle(_ mode: PetPoseMode) -> String {
+        switch mode {
+        case .stand: return "站立"
+        case .sit: return "坐姿"
+        case .crouch: return "蹲姿"
+        case .prone: return "趴卧"
+        case .afkBook: return "浮空阅读"
+        case .afkTea: return "下午茶会"
+        }
+    }
 
     func makeSubmenuRoot(_ title: String, submenu: NSMenu) -> NSMenuItem {
         let item = NSMenuItem(title: title, action: nil, keyEquivalent: "")

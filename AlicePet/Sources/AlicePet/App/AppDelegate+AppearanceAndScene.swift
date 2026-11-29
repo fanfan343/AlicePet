@@ -242,6 +242,20 @@ extension AppDelegate {
         }
     }
 
+    /// Unified single-entry room creation: prefers native Swift Core ML (`DepthPro2-coreml`) when
+    /// models are present, falling back cleanly to `services/scene/estimate_scene.py`.
+    @objc func createPictureWorldFromImageSmart() {
+        let preferCoreML = CoreMLDepthSceneBuilder.locateModels() != nil
+        let panel = NSOpenPanel()
+        panel.canChooseFiles = true
+        panel.canChooseDirectories = false
+        panel.allowsMultipleSelection = false
+        panel.allowedContentTypes = [.image]
+        panel.prompt = "从图片创建房间"
+        guard panel.runModal() == .OK, let url = panel.url else { return }
+        buildPictureWorldFromImageURL(url, preferCoreML: preferCoreML)
+    }
+
     /// Builds a new Picture-World room natively via Apple Core ML (`DepthPro2-coreml`, zero Python).
     @objc func createPictureWorldFromImageCoreML() {
         let panel = NSOpenPanel()

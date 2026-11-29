@@ -1,51 +1,89 @@
 import AppKit
 
 extension AppDelegate {
-    // MARK: - 5. 开发与测试 (Lab)
+    // MARK: - 高级与实验室 (折叠收口所有实验/AI驱动/调试能力)
 
     func buildDevAndLabRootItem() -> NSMenuItem {
         let labMenu = NSMenu()
 
-        // 5a. Motion & Face Capture (MediaPipe / External VMC)
+        // Motion & Face Capture (MediaPipe / External VMC)
         labMenu.addItem(buildCaptureSubmenuItem())
         labMenu.addItem(.separator())
 
-        // 5b. ARDY & Audio LipSync panels
+        // AI Motion & Audio2Face Lab panels
         let openArdyItem = makeToggleItem(
-            controller.localArdyActive ? "ARDY 文本动作面板… (运行中)" : "ARDY 文本动作面板… (20fps)",
+            controller.localArdyActive ? "文本驱动动作 (ARDY Mini · 运行中)…" : "文本驱动动作 (ARDY Mini)…",
             action: #selector(openLabArdyPanel),
             isOn: controller.localArdyActive
         )
         labMenu.addItem(openArdyItem)
 
-        let openTuningItem = NSMenuItem(title: "口型与表情实时调参面板…", action: #selector(openLabLipSyncTuningPanel), keyEquivalent: "")
-        openTuningItem.target = self
-        labMenu.addItem(openTuningItem)
-
+        let audioMenu = NSMenu()
         let audioTestTitle = controller.localAudioFaceActive
-            ? "停止音频对口型测试 (\(controller.localAudioFaceService.activeAudioName ?? "播放中"))"
-            : "播放 10s 语音对口型测试"
-        labMenu.addItem(makeToggleItem(audioTestTitle, action: #selector(toggleLabAudioFaceTest), isOn: controller.localAudioFaceActive))
+            ? "停止音频口型测试（\(controller.localAudioFaceService.activeAudioName ?? "播放中")）"
+            : "播放示例音频口型测试"
+        audioMenu.addItem(makeToggleItem(audioTestTitle, action: #selector(toggleLabAudioFaceTest), isOn: controller.localAudioFaceActive))
 
-        let customAudioItem = NSMenuItem(title: "选择任意音频文件对口型测试…", action: #selector(pickCustomAudioForLabTest), keyEquivalent: "")
+        let customAudioItem = NSMenuItem(title: "选择音频文件测试…", action: #selector(pickCustomAudioForLabTest), keyEquivalent: "")
         customAudioItem.target = self
-        labMenu.addItem(customAudioItem)
+        audioMenu.addItem(customAudioItem)
+
+        let openTuningItem = NSMenuItem(title: "口型与表情调参面板…", action: #selector(openLabLipSyncTuningPanel), keyEquivalent: "")
+        openTuningItem.target = self
+        audioMenu.addItem(openTuningItem)
+        labMenu.addItem(makeSubmenuRoot("音频口型测试 (Audio2Face)", submenu: audioMenu))
+
+        // Optional Python DepthPro2-B room builder (when user explicitly wants B-tier PyTorch quality)
+        let pyRoomItem = NSMenuItem(
+            title: sceneBuildInProgress ? "正在建房…" : "使用 Python 后端建房 (DepthPro2-B)…",
+            action: #selector(createPictureWorldFromImage),
+            keyEquivalent: ""
+        )
+        pyRoomItem.target = self
+        pyRoomItem.isEnabled = !sceneBuildInProgress
+        labMenu.addItem(pyRoomItem)
+
+        // Optional manual prop override (only if this model has loaded props)
+        if controller.recipeStore.assetsFolderURL != nil {
+            let propMenu = NSMenu()
+            let autoPropItem = NSMenuItem(title: "随姿态自动", action: #selector(selectPropOverride(_:)), keyEquivalent: "")
+            autoPropItem.target = self
+            autoPropItem.representedObject = "__auto__"
+            autoPropItem.state = (controller.manualPropOverride == nil) ? .on : .off
+            propMenu.addItem(autoPropItem)
+
+            let propChoices: [(String, PropSceneRenderer.ActivePropMode)] = [
+                ("魔法书", .bookOnly),
+                ("下午茶套装", .teaSetOnly),
+                ("全部显示", .bookAndTea),
+                ("全部隐藏", .none),
+            ]
+            for (title, mode) in propChoices {
+                let item = NSMenuItem(title: title, action: #selector(selectPropOverride(_:)), keyEquivalent: "")
+                item.target = self
+                item.representedObject = mode.rawValue
+                item.state = (controller.manualPropOverride == mode) ? .on : .off
+                propMenu.addItem(item)
+            }
+            labMenu.addItem(makeSubmenuRoot("道具手动覆盖", submenu: propMenu))
+        }
 
         labMenu.addItem(.separator())
-        let mixerStatus = "混合器：Body=\(controller.animationMixer.activeBodySource.displayLabel) · Face=\(controller.animationMixer.activeFaceSource.rawValue) · Head叠加"
+
+        let mixerStatus = "动画混合：\(controller.animationMixer.activeBodySource.displayLabel) / \(controller.animationMixer.activeFaceSource.rawValue)"
         let labInfoItem = NSMenuItem(title: mixerStatus, action: nil, keyEquivalent: "")
         labInfoItem.isEnabled = false
         labMenu.addItem(labInfoItem)
 
         let emo = controller.emotionStateMachine.snapshot()
         let ctrlStatus = controlServer.isRunning
-            ? "控制桥：127.0.0.1:\(controlServer.port) · 情绪=\(emo.dominantEmotion)(\(String(format: "%.2f", emo.dominantIntensity)))"
-            : "控制桥：未启动"
+            ? "Agent 控制桥：127.0.0.1:\(controlServer.port) · \(emo.dominantEmotion)(\(String(format: "%.2f", emo.dominantIntensity)))"
+            : "Agent 控制桥：未启动"
         let ctrlInfoItem = NSMenuItem(title: ctrlStatus, action: nil, keyEquivalent: "")
         ctrlInfoItem.isEnabled = false
         labMenu.addItem(ctrlInfoItem)
 
-        let logItem = NSMenuItem(title: "打开日志文件夹", action: #selector(openLogFolder), keyEquivalent: "l")
+        let logItem = NSMenuItem(title: "打开运行日志文件夹", action: #selector(openLogFolder), keyEquivalent: "l")
         logItem.target = self
         labMenu.addItem(logItem)
 
@@ -53,7 +91,7 @@ extension AppDelegate {
             || controller.localArdyActive
             || controller.localMotionActive
             || controller.vmcActive
-        return makeSubmenuRoot(anyDevRunning ? "开发与测试 (Lab · 运行中)" : "开发与测试 (Lab)", submenu: labMenu)
+        return makeSubmenuRoot(anyDevRunning ? "高级与实验室（运行中）" : "高级与实验室", submenu: labMenu)
     }
 
     private func buildCaptureSubmenuItem() -> NSMenuItem {
@@ -61,12 +99,12 @@ extension AppDelegate {
         let vmcPort = controller.vmcActive ? controller.vmcController.port : preferredVMCPort
 
         let localToggleTitle = controller.localMotionActive
-            ? "关闭本机 MediaPipe 精捕（立即释放摄像头）"
-            : "开启本机 MediaPipe 精捕（52表情 + 上半身 + 十指）"
+            ? "关闭摄像头动捕（释放摄像头）"
+            : "开启摄像头动捕 (MediaPipe)"
         captureMenu.addItem(makeToggleItem(localToggleTitle, action: #selector(toggleLocalMotionCapture), isOn: controller.localMotionActive))
         captureMenu.addItem(makeToggleItem("联动上半身与双臂", action: #selector(toggleLocalMotionBody), isOn: controller.localMotionService.enableBody))
-        captureMenu.addItem(makeToggleItem("联动双手与十指 (30 关节)", action: #selector(toggleLocalMotionHands), isOn: controller.localMotionService.enableHands))
-        captureMenu.addItem(makeToggleItem("镜像左右动作与表情 (Mirror)", action: #selector(toggleLocalMotionMirror), isOn: controller.localMotionService.mirrorMode))
+        captureMenu.addItem(makeToggleItem("联动双手与十指", action: #selector(toggleLocalMotionHands), isOn: controller.localMotionService.enableHands))
+        captureMenu.addItem(makeToggleItem("镜像左右动作", action: #selector(toggleLocalMotionMirror), isOn: controller.localMotionService.mirrorMode))
 
         let deviceMenu = NSMenu()
         let cameras = LocalMotionService.availableCameras()
@@ -92,14 +130,14 @@ extension AppDelegate {
             item.state = (controller.localMotionService.poseModel == tier) ? .on : .off
             deviceMenu.addItem(item)
         }
-        captureMenu.addItem(makeSubmenuRoot("摄像头与精度设置", submenu: deviceMenu))
+        captureMenu.addItem(makeSubmenuRoot("摄像头与精度", submenu: deviceMenu))
 
         captureMenu.addItem(.separator())
 
         let extActive = controller.vmcActive && !controller.localMotionActive
         let extVMCTitle = extActive
-            ? "关闭外部 VMC / OSC 接收 (UDP \(vmcPort))"
-            : "仅开启外部 VMC / OSC 接收 (UDP \(vmcPort))"
+            ? "关闭外部 VMC 接收 (UDP \(vmcPort))"
+            : "开启外部 VMC 接收 (UDP \(vmcPort))"
         captureMenu.addItem(makeToggleItem(extVMCTitle, action: #selector(toggleExternalVMCReceiver), isOn: extActive))
 
         let vmcStatusText: String
@@ -107,11 +145,11 @@ extension AppDelegate {
             vmcStatusText = "状态：未开启"
         } else if controller.vmcReceiving {
             let modeTag = controller.localMotionActive ? "本机精捕" : "外部 VMC"
-            vmcStatusText = "状态：\(modeTag)接收中（\(controller.vmcController.receivedBoneCount) 骨骼 / \(controller.vmcController.receivedBlendShapeCount) 表情 · \(controller.vmcController.packetCount) 包）"
+            vmcStatusText = "状态：\(modeTag)接收中（\(controller.vmcController.receivedBoneCount) 骨 / \(controller.vmcController.receivedBlendShapeCount) 表情）"
         } else if controller.localMotionActive {
-            vmcStatusText = "状态：本机 MediaPipe 模型加载中…"
+            vmcStatusText = "状态：摄像头模型加载中…"
         } else {
-            vmcStatusText = "状态：监听中 (UDP \(vmcPort))，等待发包…"
+            vmcStatusText = "状态：监听 UDP \(vmcPort)，等待发包…"
         }
         let vmcStatusItem = NSMenuItem(title: vmcStatusText, action: nil, keyEquivalent: "")
         vmcStatusItem.isEnabled = false
@@ -119,7 +157,7 @@ extension AppDelegate {
 
         let localIP = VMCTrackingController.primaryLocalIPv4() ?? "127.0.0.1"
         let copyIPItem = NSMenuItem(
-            title: "复制本机 IP：\(localIP)（端口 \(vmcPort)）",
+            title: "复制本机地址：\(localIP):\(vmcPort)",
             action: #selector(copyLocalVMCAddress(_:)),
             keyEquivalent: ""
         )
@@ -130,7 +168,7 @@ extension AppDelegate {
         let portMenu = NSMenu()
         let portChoices: [(String, UInt16)] = [
             ("39539（默认 · Waidayo / XR Animator）", VMCTrackingController.defaultPort),
-            ("39540（Performer / 备用）", VMCTrackingController.secondaryPort),
+            ("39540（备用端口）", VMCTrackingController.secondaryPort),
         ]
         for (title, portNum) in portChoices {
             let item = NSMenuItem(title: title, action: #selector(selectVMCPort(_:)), keyEquivalent: "")
@@ -139,22 +177,22 @@ extension AppDelegate {
             item.state = (vmcPort == portNum) ? .on : .off
             portMenu.addItem(item)
         }
-        captureMenu.addItem(makeSubmenuRoot("VMC 监听端口 (\(vmcPort))", submenu: portMenu))
+        captureMenu.addItem(makeSubmenuRoot("监听端口（\(vmcPort)）", submenu: portMenu))
         captureMenu.addItem(makeToggleItem(
-            "应用 Hips 根位移（关闭可防跑出窗口）",
+            "应用 Hips 根位移",
             action: #selector(toggleVMCAppliesHipsPosition),
             isOn: controller.vmcController.appliesHipsPosition
         ))
 
         let rootTitle: String
         if controller.localMotionActive {
-            rootTitle = controller.vmcReceiving ? "动作与面部捕捉 (本机精捕运行中)" : "动作与面部捕捉 (本机精捕启动中…)"
+            rootTitle = controller.vmcReceiving ? "摄像头与外部动捕（运行中）" : "摄像头与外部动捕（启动中…）"
         } else if controller.vmcReceiving {
-            rootTitle = "动作与面部捕捉 (VMC 接收中 · \(vmcPort))"
+            rootTitle = "摄像头与外部动捕（VMC 接收中）"
         } else if controller.vmcActive {
-            rootTitle = "动作与面部捕捉 (VMC 监听中 · \(vmcPort))"
+            rootTitle = "摄像头与外部动捕（监听中）"
         } else {
-            rootTitle = "动作与面部捕捉 (MediaPipe / VMC)"
+            rootTitle = "摄像头与外部动捕"
         }
         return makeSubmenuRoot(rootTitle, submenu: captureMenu)
     }
