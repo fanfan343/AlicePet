@@ -10,7 +10,7 @@
 <p align="center">
   <img src="docs/assets/picture_world_cafe.jpg" alt="AlicePet 画中世界（Picture-World）：单图深度估计 + 硬件遮挡 + 自主走去咖啡馆坐下" width="880" />
   <br />
-  <sub>画中世界（Mode 2）实机截图：任意一张 2D 咖啡馆插画经 MoGe-2 单图深度估计与边缘遮挡细化后，Alice 自主避障走到餐桌旁落座，桌椅自然遮挡前后景。</sub>
+  <sub>画中世界（Mode 2）实机截图：任意一张 2D 咖啡馆插画经单图深度估计生成硬件深度与可走网格后，角色自主避障走到餐桌旁落座，桌椅自然遮挡前后景。</sub>
 </p>
 
 ---
@@ -25,9 +25,10 @@
 - **ARDY 轻量实时全身动作生成 + 三层动画混合器**
   - 集成 **ARDY Mini（Core40 ONNX）** 实现 20fps 文本驱动全身动作实时流式生成（60fps SLERP 插值推流），内置**比例 2-Bone Arm IK** 与防穿模约束，解决手腕翻转、拍手交叉与裙摆掀翻。
   - **三层解耦混合器（`AnimationMixer`）**：Layer 0（Author Pose / 标准 `.vrma` / ARDY / 外部 VMC，0.35s 平滑 SLERP 过渡）+ Layer 1（程序化说话手臂/手腕节拍 + 情绪微体态 + 头部微动）+ Layer 2（口型 / 上脸 / 视线眨眼三轨独立）。
-- **单图深度估计「画中世界（Picture-World）」**
-  - 拖入任意一张 2D 插画或照片，通过 **MoGe-2** 单图度量深度估计 + **RGB 引导深度边缘细化**（消除边缘光晕）+ 二次曲面地面拟合 + 2D 可走网格，直接写入 Metal 硬件 `depth32Float` 缓冲实现真实前后景遮挡。
-  - 支持 **VLM 视觉自主识座**（`observe_scene` → 2D `(u, v)` 深度反投影写入 `scene.json` → **A* 避障自动走去坐下**），以及 **0 场景显存的「空透明房间」模式**，可纯透明观察 ARDY 自由动作。
+- **单图空间重建「画中世界（Picture-World）」：Depth Pro 2 默认 + 可选 3DGS 立体视差**
+  - **默认原生 Core ML 建房（零 Python）**：拖入任意一张 2D 插画或照片，纯 Swift 调用 **Apple Depth Pro 2（`DepthPro2-coreml`）** 约 1.5 秒完成深度估计、二次曲面地面拟合与 2D 可走网格生成，直接写入 Metal 硬件 `depth32Float` 缓冲实现真实前后景遮挡与脚底接触阴影（另支持 Python Depth Pro 2 B 档高画质离线重建）。
+  - **可选 3D 高斯立体视差（`Apple SHARP` + `SplatIO`）**：按需懒加载 `.ply`/`.spz` 3DGS 场景，直接从高斯点云本身拟合地板与可走网格（单数据源毫米级踩地，模型与图片完全无关）；采用 **1× 非 MSAA MRT 离屏烘焙缓存 + 后台双缓冲异步 16-bit 基数排序 + 静止 0.18s 冻结缓存**，右键微拖丝滑立体视差、静止零 3DGS 绘制开销稳跑 60 FPS，同时保留 4× MSAA 清晰角色、硬件遮挡与接触阴影。
+  - 支持 **VLM 视觉自主识座**（`observe_scene` → 2D `(u, v)` 深度反投影写入 `scene.json` → **A* 避障自动走去坐下**），以及 **0 场景显存的「空透明舞台」模式**。
 - **面部表情、52 通道 ARKit 口型与连续情绪惯性控制**
   - 支持 **NVIDIA Audio2Face-3D v2.3.1（Claire ONNX）** 10 维原生情绪 + 52 ARKit PerfectSync 表情，以及 **LAM Audio2Expression** 轻量口型与本机 **MediaPipe** 摄像头精捕（面部 + 上半身 + 十指 30 关节）。
   - 内置 **8 组对立轴连续情绪惯性状态机**（`joy↔sadness`、`affection↔rejection`、`excitement↔calm`、`curiosity↔boredom` 等），情绪随时间指数衰减并同时联动表情、A2F-3D 情绪向量与 Layer 1 微体态。
@@ -44,7 +45,7 @@
 | 形态 | 名称 | 状态 | 说明 |
 | :--- | :--- | :--- | :--- |
 | **Mode 1** | 普通桌宠模式 | ✅ 已上线 | 透明置顶陪伴，支持鼠标旋转/平移/缩放视角、换装、表情、`.vrma` 与物理 |
-| **Mode 2** | 画中模式（Picture-World） | ✅ 核心完成 | 2D 插画/照片（及**空透明房间**）+ MoGe-2 硬件深度遮挡 + A* 避障 + VLM 自主识座落座；用户仅缩放/中键观察，角色动作由 AI 自主驱动 |
+| **Mode 2** | 画中模式（Picture-World） | ✅ 核心完成 | 2D 插画/照片（及**空透明舞台**）+ Apple Depth Pro 2 原生 Core ML 1.5s 建房 + 可选 3DGS 立体视差（60 FPS 静态缓存 & 点云自对齐地板）+ A* 避障 + VLM 自主识座落座 |
 | **Mode 3** | Apple 原生对话 UI | 🗓️ 预留规划 | Apple 原生独立聊天窗口，共享同一份会话与记忆（暂缓，先打磨语音闭环） |
 | **Mode 4** | 纯状态栏极简模式 | 🗓️ 预留规划 | 仅保留顶部状态栏图标与小工具面板（Todo / 剪贴板 / 额度 / 系统状态） |
 
@@ -52,9 +53,9 @@
 
 | 阶段 | 里程碑主题 | 状态 | 核心交付 |
 | :--- | :--- | :--- | :--- |
-| **Stage 1–4** | 身体渲染、三层混合器与画中世界 | ✅ 100% | Swift+Metal 4× MSAA、三层 `AnimationMixer`、ARDY 20fps + 2-Bone IK、A2F-3D Claire、MoGe-2 深度轮廓贴边遮挡、A* 导航走去坐下 |
-| **Stage 5** | Harness 大脑底座与「虚拟生命」闭环 | ✅ 100% | `LocalControlServer`（`Network.framework`）、纯 stdlib MCP 桥、`ZeroClaw` 底座、两段式 Markdown 记忆、8 轴连续情绪惯性状态机 |
-| **Stage 6** | 表现力深化与语音闭环 | 🚧 进行中 (3/5) | ✅ 标准 `.vrma` 播放 + Layer 1 说话手势节拍与情绪微体态<br>✅ 画中模式空透明房间（0 场景显存）<br>✅ VLM 零预设锚点自主识座落座验收<br>⬜ 本地语音通话闭环（STT + Smart Turn + TTS → A2F-3D）<br>⬜ 动态帧率省电策略与多 VRM 通用适配 |
+| **Stage 1–4** | 身体渲染、三层混合器与画中世界 | ✅ 100% | Swift+Metal 4× MSAA、三层 `AnimationMixer`、ARDY 20fps + 2-Bone IK、A2F-3D Claire、Depth Pro 2 原生 Core ML 建房、可选 3DGS 立体视差与 A* 导航落座 |
+| **Stage 5** | Harness 大脑底座与「虚拟生命」闭环 | ✅ 100% | `AvatarBodyFacade` + `LocalControlServer`（`Network.framework`）、纯 stdlib MCP 桥、`ZeroClaw` 底座、两段式 Markdown 记忆、8 轴连续情绪惯性状态机 |
+| **Stage 6** | 表现力深化、通用架构与语音闭环 | 🚧 进行中 (4/5) | ✅ 标准 `.vrma` 播放 + Layer 1 说话手势节拍与情绪微体态<br>✅ 画中模式空透明舞台（0 场景显存）与 VLM 零预设锚点自主识座<br>✅ 6 层模块化架构、`ModelProfile` 通用 VRM 解耦、3DGS 地板自对齐 + 60 FPS 缓存、极简 4 组原生菜单<br>⬜ 本地语音通话闭环（STT + Smart Turn + TTS → A2F-3D）<br>⬜ 动态帧率省电策略 |
 | **Stage 7+** | 远期形态与创意池 | 💡 Backlog | Mode 3 原生对话窗、Mode 4 状态栏小工具、XR Animator 画中互动、Folia 风格后台音乐联动动画 |
 
 ---
@@ -68,7 +69,7 @@
 | **原生渲染与 VRMA** | [VRMMetalKit](https://github.com/arkavo-org/VRMMetalKit) | macOS/Apple Silicon 原生 Swift + Metal VRM 0.0/1.0 渲染、MToon、SpringBone 与 `.vrma`（`VRMAnimationLoader`）底座 |
 | **实时文本动作生成** | **NVIDIA ARDY** / [Llama-3-ARDY-Mini-Core40-Browser](https://huggingface.co/intsuc/Llama-3-ARDY-Mini-Core40-Browser) | 20fps 自回归流式文本生成全身动作（Core40 ONNX + `all-MiniLM-L6-v2` 蒸馏编码器），经 VMC 实时驱动身体与房间行走 |
 | **高锐度单图/流式深度** | [Apple Depth Pro 2](https://github.com/apple-aiml-research/ml-depth-pro-2)（[CoreML](https://huggingface.co/apple/DepthPro2-coreml)） | 画中世界默认深度方案：原生 Swift Core ML（`.mlpackage`）1.5s 零 Python 建房 + 可选 PyTorch B 档高画质离线推理（Apple 非商业科研协议，按需自行下载） |
-| **单图 3D 高斯立体视差** | [Apple SHARP](https://github.com/apple/ml-sharp) & [MetalSplatter](https://github.com/scier/MetalSplatter) | 可选单图 3DGS（`.ply`/`.spz`）立体视差房间模式：Swift/Metal 原生高斯渲染 + `highQualityDepth` 与 VRM 深度互遮挡 |
+| **单图 3D 高斯立体视差** | [Apple SHARP](https://github.com/apple/ml-sharp) & [MetalSplatter](https://github.com/scier/MetalSplatter) | 可选单图 3DGS（`.ply`/`.spz`）立体视差房间模式：复用 `SplatIO` 解析 + 原生 Metal 1× 非 MSAA MRT 60fps 静态缓存与 VRM 深度互遮挡 |
 | **情绪驱动口型表情** | [NVIDIA Audio2Face-3D](https://github.com/NVIDIA/Audio2Face-3D-SDK)（[Claire v2.3.1](https://huggingface.co/nvidia/Audio2Face-3D-v2.3.1-Claire)） | 10 维显式情绪 + 52 通道 ARKit 实时音频面部驱动（ONNX） |
 | **轻量音频表情驱动** | [LAM_Audio2Expression](https://github.com/aigc3d/LAM_Audio2Expression)（[lam-int8 ONNX](https://huggingface.co/enconvo/avatar-lipsync-1-onnx)） | 极速 CPU 音频驱动 52 ARKit 口型与说话点头微动 |
 | **本地摄像头捕捉** | [Google MediaPipe Tasks](https://github.com/google-ai-edge/mediapipe) | 轻量本地单摄像头 52 ARKit 表情 + 上半身 + 十指捕捉 |
@@ -81,11 +82,11 @@
 
 ## 目录结构
 
-- `AlicePet/`：SwiftPM macOS 原生主应用源码（Metal 渲染、三层混合器、画中世界、情绪状态机、控制桥）与打包脚本
+- `AlicePet/Sources/AlicePet/`：SwiftPM macOS 原生主应用源码（6 层单向架构：`Core/`、`Body/`、`Spatial/`、`Drivers/`、`AgentBridge/`、`App/`）与打包脚本
 - `services/`：完全解耦的进程外 AI 子服务（关闭即 0 VRAM）
   - `services/bridge/`：零依赖 Python 标准库 MCP 桥（`alicepet_mcp.py`）与 ZeroClaw 配置模板
   - `services/ardy/`：ARDY Mini 20fps 文本生成全身动作（ONNX → VMC/OSC）
-  - `services/scene/`：MoGe-2 单图深度估计 + RGB 边缘贴边细化 + 地面拟合 + 可走网格生成
+  - `services/scene/`：Apple Depth Pro 2 可选离线深度推理 + 地面拟合 + 可走网格生成（默认已内置纯 Swift Core ML 原生建房）
   - `services/tts/`：Audio2Face-3D v2.3.1 Claire（10 维情绪 + 52 ARKit）与 LAM 口型服务
   - `services/motion/`：本机 MediaPipe 上半身 / 面部 / 十指捕捉
 - `soul/`：两段式 Markdown 记忆模板（`SOUL.md` / `PROFILE.md` / `MEMORIES.md` / `TODO.md`，`episodes/` 已忽略）

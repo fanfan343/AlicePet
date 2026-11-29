@@ -8,13 +8,16 @@
 ## 1. 核心目标与技术原则
 
 1. **原生 Mac、极致省资源**：主 App 保持纯原生 Swift + Metal（与 Apple `Network.framework`），严禁引入 Electron / WebView / Unity 等重型运行时；渲染与面捕优先考虑低 CPU / GPU 占用与动态帧率策略。
-2. **主程序轻量、重 AI 解耦**：主 App 只负责渲染、三层动画混合、画中世界、情绪状态机、本地控制桥与标准驱动接口；重 AI 子服务（**ARDY Mini 20fps 动作生成**、**MoGe-2 单图深度估计**、**Audio2Face-3D / LAM 表情口型**、**MediaPipe 动捕**、**ZeroClaw 大脑与 MCP 桥**）一律放入 `services/` 按需启停，关闭即 0 显存占用。
-3. **代码模块化，禁止堆「上帝文件」**：单个 `.swift` 文件尽量控制在 350 行以内；职责按渲染、动画混合、情绪状态机、画中世界、控制桥、菜单 UI 清晰拆分。
-4. **通用 VRM 优先，专属配置外置**：主程序只依赖 VRM 0.0 / 1.0 与 `.vrma` 标准规范；特定模型（如 Alice）的节点名、换装、发型与道具规则外置到配方/配置中，更换其他 VRM 模型时必须平滑降级、不崩溃。
-5. **先查现成轮子，不重复造轮子**：遇到通用问题（如碰撞物理、IK、`.vrma` 动画加载、音视频/推理管线）时，第一时间先核查现有依赖（如 `VRMMetalKit` / Apple 原生框架）与成熟开源轮子，能直接复用就不手写替代品。
-6. **治本不治标**：排查 Bug 或体验问题时必须追到底层根因（模型原始输出、坐标系、渲染管线、物理边界等），严禁用表面参数硬凑或掩盖症状。
+2. **主程序轻量、重 AI 解耦**：主 App 只负责渲染、三层动画混合、画中世界（含可选懒加载 3DGS 视差）、情绪状态机、本地控制桥（`AvatarBodyFacade` + `LocalControlServer`）与标准驱动接口；原生单图建房直接走 Apple Core ML（`DepthPro2-coreml`，`.cpuAndGPU`，零 Python，用完即释内存）；重 AI 子服务（**ARDY Mini 20fps 动作生成**、**Depth Pro 2 Python B 档离线深度**、**Audio2Face-3D / LAM 表情口型**、**MediaPipe 动捕**、**ZeroClaw 大脑与 MCP 桥**）一律放入 `services/` 按需启停，关闭即 0 显存占用。
+3. **6 层单向模块化架构，禁止堆「上帝文件」与硬编码个人路径**：
+   - `AlicePet/Sources/AlicePet/` 严格按 `Core/` → `Body/` → `Spatial/` → `Drivers/` → `AgentBridge/` → `App/` 六层单向依赖组织，所有路径统一走 `Core/AppPaths.swift` 动态发现，严禁硬编码 `/Users/<name>/...`。
+   - 外部 Agent（MCP / HTTP / ZeroClaw / 未来原生 Agent）统一经 `AgentBridge/AvatarBodyFacade.swift` 与身体/空间层交互，不直接穿透 UI 或渲染内部状态。
+   - 单个 `.swift` 文件尽量控制在 350 行以内。
+4. **通用 VRM 优先，专属配置外置**：主程序只依赖 VRM 0.0 / 1.0 与 `.vrma` 标准规范；特定模型（如 Alice）的换装规则、发型、大裙摆 IK 碰撞锥（`skirtClearanceScale`）、手部 SpringBone 碰撞体过滤与坐姿补偿全部外置到 `profiles/*.json`（`ModelProfile`），更换任意 VRM 模型时自动命中 `generic` 配置、平滑降级、不崩溃。
+5. **先查现成轮子，不重复造轮子**：遇到通用问题（如碰撞物理、IK、`.vrma` 动画加载、3DGS 解析 `SplatIO`、Apple Core ML / `Network.framework`）时，第一时间先核查现有依赖与成熟开源轮子，能直接复用就不手写替代品。
+6. **治本不治标**：排查 Bug 或体验问题时必须追到底层根因（模型原始输出、坐标系、渲染管线、物理边界、单数据源对齐等），严禁用表面参数硬凑或掩盖症状。
 7. **范式优先，禁止启发式钻牛角尖**：不靠在小样本上反复叠加阈值/特判硬凑通用性；若某条路线连续打补丁仍不稳定，或正在把附属功能做成重型子系统，必须立刻停手与项目负责人重新讨论范式与优先级，优先选择更简单、普适、可删除的方案。
-8. **开源规范与参考致谢持续维护**：本项目已公开开源。任何时候参考、集成或受启发于外部开源项目、论文或模型（如 `VRMMetalKit`、`ARDY`、`MoGe-2`、`Audio2Face-3D`、`ZeroClaw`、`Animama`、`AnySoul` 等），**必须同步登记到根目录 [README.md](README.md) 的「参考项目与致谢」章节**；严禁提交任何 API Key、个人隐私日志（`soul/episodes/*.md`）、第三方受版权保护的模型文件（`.vrm` / `.glb`）或大模型权重。
+8. **开源规范与参考致谢持续维护**：本项目已公开开源。任何时候参考、集成或受启发于外部开源项目、论文或模型（如 `VRMMetalKit`、`Apple Depth Pro 2`、`Apple SHARP`、`MetalSplatter (SplatIO)`、`ARDY`、`Audio2Face-3D`、`ZeroClaw`、`Animama`、`AnySoul` 等），**必须同步登记到根目录 [README.md](README.md) 的「参考项目与致谢」章节**；严禁提交任何 API Key、个人隐私日志（`soul/episodes/*.md`）、本地归档笔记（`docs/local_*.md`）、第三方受版权保护的模型文件（`.vrm` / `.glb` / `.ply` / `.spz`）或大模型权重。
 
 ---
 
