@@ -1,4 +1,5 @@
 import Foundation
+import VRMMetalKit
 import simd
 
 struct HairBoneAdjustment: Codable {
@@ -14,8 +15,22 @@ struct HairBoneAdjustment: Codable {
     }
 }
 
+struct OutfitMorphBinding: Codable {
+    let morphName: String
+    let onWeight: Float
+    let offWeight: Float
+}
+
+struct OutfitToggleRule: Codable {
+    let id: String
+    let title: String
+    let nodeName: String?
+    let morphs: [OutfitMorphBinding]?
+}
+
 /// Externalized per-model adaptation profile (loaded from `profiles/*.json`).
-/// Keeps Alice-specific node names / morph rules out of Swift code so any generic VRM loads cleanly.
+/// Keeps model-specific node names, morph rules, skirt IK clearance, SpringBone collider
+/// filters, and posture overrides out of Swift code so any generic VRM loads cleanly.
 struct ModelProfile: Codable {
     let id: String
     let displayName: String
@@ -23,12 +38,36 @@ struct ModelProfile: Codable {
     let assetsFolderRelative: String?
     let outfitNodeNames: [String]
     let outfitMorphNames: [String]
+    let outfitToggles: [OutfitToggleRule]?
     let hairStyles: [String: [HairBoneAdjustment]]
     let bookPropOffset: [Float]?
     let bookTiltRad: Float?
+    /// Optional flared-skirt clearance cone multiplier for ArmIK (nil = standard anatomical hips).
+    let skirtClearanceScale: Float?
+    /// Optional flag to filter synthetic hand/forearm SpringBone colliders (for wide flared skirts).
+    let filterHandSpringColliders: Bool?
+    /// Optional `[spine, chest, head]` pitch offsets (radians) when seated on a Picture-World anchor.
+    let seatedUprightPitchRad: [Float]?
+
+    var resolvedOutfitToggles: [OutfitToggleRule] {
+        outfitToggles ?? []
+    }
+
+    var shouldFilterHandSpringColliders: Bool {
+        filterHandSpringColliders ?? false
+    }
+
+    var seatedUprightAdjustments: [(VRMHumanoidBone, Float)] {
+        guard let arr = seatedUprightPitchRad, arr.count == 3 else { return [] }
+        return [
+            (.spine, arr[0]),
+            (.chest, arr[1]),
+            (.head, arr[2]),
+        ]
+    }
 
     var hasCustomOutfits: Bool {
-        !outfitNodeNames.isEmpty || !outfitMorphNames.isEmpty
+        !resolvedOutfitToggles.isEmpty || !outfitNodeNames.isEmpty || !outfitMorphNames.isEmpty
     }
 
     var bookBasePosition: SIMD3<Float> {
@@ -49,9 +88,13 @@ struct ModelProfile: Codable {
         assetsFolderRelative: nil,
         outfitNodeNames: [],
         outfitMorphNames: [],
+        outfitToggles: nil,
         hairStyles: [:],
         bookPropOffset: nil,
-        bookTiltRad: nil
+        bookTiltRad: nil,
+        skirtClearanceScale: nil,
+        filterHandSpringColliders: nil,
+        seatedUprightPitchRad: nil
     )
 
     static func resolve(forModelName modelName: String?, fileURL: URL) -> ModelProfile {

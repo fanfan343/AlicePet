@@ -22,7 +22,8 @@ enum ArmIKRetargeter {
     static func apply(
         to model: VRMModel,
         frame: VMCFrame,
-        convention: VMCCoordinateConvention
+        convention: VMCCoordinateConvention,
+        skirtClearanceScale: Float? = nil
     ) -> [ArmDiagnostics] {
         guard let humanoid = model.humanoid else { return [] }
 
@@ -88,17 +89,19 @@ enum ArmIKRetargeter {
         let torsoUp = safeNormalize(neckPos - hipsPos, fallback: SIMD3<Float>(0, 1, 0))
         let torsoFwd = safeNormalize(simd_cross(tgtLeftAxis, torsoUp), fallback: SIMD3<Float>(0, 0, 1))
 
-        // Dynamic body & flared-skirt collision primitives scaled proportionally to the loaded VRM
+        // Dynamic body collision primitives scaled proportionally to the loaded VRM.
+        // Flared-skirt clearance cone is opt-in via ModelProfile.skirtClearanceScale so
+        // non-skirt VRMs never experience an invisible air-wall beside the hips.
         let torsoCapsuleStart = hipsPos + torsoUp * (tgtHalfShoulder * 0.35)
         let torsoCapsuleEnd = neckPos - torsoUp * (tgtHalfShoulder * 0.15)
         let torsoRadius = max(0.075, tgtHalfShoulder * 0.88)
 
-        // Tapered hip/skirt clearance cone below waist so resting & swinging hands glide cleanly
-        // outside flared anime dresses instead of burying into or snagging the skirt
         let skirtConeTop = hipsPos + torsoUp * 0.02
         let skirtConeBottom = hipsPos - torsoUp * max(0.32, (tgtL1 + tgtL2) * 0.85)
         let skirtTopRadius = torsoRadius * 1.12
-        let skirtBottomRadius = max(0.18, torsoRadius * 2.15)
+        let skirtBottomRadius: Float? = skirtClearanceScale.flatMap { scale in
+            scale > 0.01 ? max(0.18, torsoRadius * scale) : nil
+        }
 
         let headRadius = max(0.105, tgtHalfShoulder * 1.15)
         let headCenter = headPos + torsoUp * (headRadius * 0.72)
@@ -142,14 +145,19 @@ enum ArmIKRetargeter {
             radius: torsoRadius + handClearance,
             preferredOutward: safeNormalize(tgtLeftAxis * 0.35 + torsoFwd * 0.94, fallback: torsoFwd)
         )
-        let (lh1b, lhClipSkirt) = pushOutOfTaperedCone(
-            point: lh1,
-            top: skirtConeTop,
-            bottom: skirtConeBottom,
-            topRadius: skirtTopRadius + handClearance,
-            bottomRadius: skirtBottomRadius + handClearance,
-            preferredOutward: safeNormalize(tgtLeftAxis * 0.85 + torsoFwd * 0.52, fallback: tgtLeftAxis)
-        )
+        let (lh1b, lhClipSkirt): (SIMD3<Float>, Bool)
+        if let skirtBottomRadius {
+            (lh1b, lhClipSkirt) = pushOutOfTaperedCone(
+                point: lh1,
+                top: skirtConeTop,
+                bottom: skirtConeBottom,
+                topRadius: skirtTopRadius + handClearance,
+                bottomRadius: skirtBottomRadius + handClearance,
+                preferredOutward: safeNormalize(tgtLeftAxis * 0.85 + torsoFwd * 0.52, fallback: tgtLeftAxis)
+            )
+        } else {
+            (lh1b, lhClipSkirt) = (lh1, false)
+        }
         let (lh2, lhClip2) = pushOutOfSphere(
             point: lh1b,
             center: headCenter,
@@ -165,14 +173,19 @@ enum ArmIKRetargeter {
             radius: torsoRadius + handClearance,
             preferredOutward: safeNormalize(-tgtLeftAxis * 0.35 + torsoFwd * 0.94, fallback: torsoFwd)
         )
-        let (rh1b, rhClipSkirt) = pushOutOfTaperedCone(
-            point: rh1,
-            top: skirtConeTop,
-            bottom: skirtConeBottom,
-            topRadius: skirtTopRadius + handClearance,
-            bottomRadius: skirtBottomRadius + handClearance,
-            preferredOutward: safeNormalize(-tgtLeftAxis * 0.85 + torsoFwd * 0.52, fallback: -tgtLeftAxis)
-        )
+        let (rh1b, rhClipSkirt): (SIMD3<Float>, Bool)
+        if let skirtBottomRadius {
+            (rh1b, rhClipSkirt) = pushOutOfTaperedCone(
+                point: rh1,
+                top: skirtConeTop,
+                bottom: skirtConeBottom,
+                topRadius: skirtTopRadius + handClearance,
+                bottomRadius: skirtBottomRadius + handClearance,
+                preferredOutward: safeNormalize(-tgtLeftAxis * 0.85 + torsoFwd * 0.52, fallback: -tgtLeftAxis)
+            )
+        } else {
+            (rh1b, rhClipSkirt) = (rh1, false)
+        }
         let (rh2, rhClip2) = pushOutOfSphere(
             point: rh1b,
             center: headCenter,

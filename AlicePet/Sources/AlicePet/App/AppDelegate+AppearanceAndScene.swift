@@ -43,38 +43,9 @@ extension AppDelegate {
         refreshMenus()
     }
 
-    @objc func toggleOutfitDress() {
-        controller.outfitState.showDress.toggle()
-        controller.applyOutfitState()
-        refreshMenus()
-    }
-
-    @objc func toggleOutfitPantyhose() {
-        controller.outfitState.showPantyhose.toggle()
-        controller.applyOutfitState()
-        refreshMenus()
-    }
-
-    @objc func toggleOutfitShoes() {
-        controller.outfitState.showShoes.toggle()
-        controller.applyOutfitState()
-        refreshMenus()
-    }
-
-    @objc func toggleOutfitHairBand() {
-        controller.outfitState.showHairBand.toggle()
-        controller.applyOutfitState()
-        refreshMenus()
-    }
-
-    @objc func toggleOutfitChestRibbon() {
-        controller.outfitState.showChestRibbon.toggle()
-        controller.applyOutfitState()
-        refreshMenus()
-    }
-
-    @objc func toggleOutfitHairSide() {
-        controller.outfitState.showHairSide.toggle()
+    @objc func toggleOutfitRule(_ sender: NSMenuItem) {
+        guard let ruleID = sender.representedObject as? String else { return }
+        controller.outfitState.toggle(ruleID)
         controller.applyOutfitState()
         refreshMenus()
     }

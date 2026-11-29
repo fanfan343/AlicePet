@@ -3,15 +3,6 @@ import QuartzCore
 import VRMMetalKit
 import simd
 
-enum OutfitToggleKind {
-    case dress
-    case pantyhose
-    case shoes
-    case hairBand
-    case chestRibbon
-    case hairSide
-}
-
 extension PetController {
     // MARK: - Lighting, Pose, Props, Hand Gestures & Outfits
 
@@ -46,37 +37,35 @@ extension PetController {
     }
 
     var hasAnyOutfitControls: Bool {
-        activeProfile.hasCustomOutfits && (!outfitNodeMeshes.isEmpty || !recipeStore.availableOutfitMorphKeys.isEmpty)
+        activeProfile.resolvedOutfitToggles.contains { isOutfitToggleSupported($0) }
     }
 
     var hasHairStyleControls: Bool {
         activeProfile.hairStyles.values.contains { !$0.isEmpty }
     }
 
-    func isOutfitToggleSupported(_ kind: OutfitToggleKind) -> Bool {
-        let morphs = recipeStore.availableOutfitMorphKeys
-        switch kind {
-        case .dress: return outfitNodeMeshes["Clothes"] != nil
-        case .pantyhose: return outfitNodeMeshes["Pantyhose"] != nil
-        case .shoes: return outfitNodeMeshes["Shoes"] != nil
-        case .hairBand: return morphs.contains("ClothesPart-HairBandOff")
-        case .chestRibbon: return morphs.contains("ClothesPart-ChestRibbonOff")
-        case .hairSide: return morphs.contains("HairPart-SideOff")
+    func isOutfitToggleSupported(_ rule: OutfitToggleRule) -> Bool {
+        if let nodeName = rule.nodeName, outfitNodeMeshes[nodeName] != nil {
+            return true
         }
+        if let morphs = rule.morphs,
+           morphs.contains(where: { recipeStore.availableOutfitMorphKeys.contains($0.morphName) }) {
+            return true
+        }
+        return false
     }
 
     func applyOutfitState() {
         guard let model else { return }
 
+        let rules = activeProfile.resolvedOutfitToggles
         var changedVisibility = false
-        let nodeMap: [(String, Bool)] = [
-            ("Clothes", outfitState.showDress),
-            ("Pantyhose", outfitState.showPantyhose),
-            ("Shoes", outfitState.showShoes),
-        ]
-        for (name, visible) in nodeMap {
-            if let entry = outfitNodeMeshes[name], entry.nodeIndex < model.nodes.count {
-                let expectedMesh: Int? = visible ? entry.meshIndex : nil
+        for rule in rules {
+            let enabled = outfitState.isEnabled(rule.id)
+            if let nodeName = rule.nodeName,
+               let entry = outfitNodeMeshes[nodeName],
+               entry.nodeIndex < model.nodes.count {
+                let expectedMesh: Int? = enabled ? entry.meshIndex : nil
                 if model.nodes[entry.nodeIndex].mesh != expectedMesh {
                     model.nodes[entry.nodeIndex].mesh = expectedMesh
                     changedVisibility = true
@@ -90,23 +79,27 @@ extension PetController {
         }
 
         if let exprCtrl = renderer.expressionController {
-            func setOutfitMorph(_ morphName: String, weight: Float) {
-                guard recipeStore.availableOutfitMorphKeys.contains(morphName) else { return }
-                exprCtrl.setCustomExpressionWeight(AssetRecipeStore.outfitMorphInternalPrefix + morphName, weight: weight)
+            for rule in rules {
+                let enabled = outfitState.isEnabled(rule.id)
+                for binding in rule.morphs ?? [] {
+                    guard recipeStore.availableOutfitMorphKeys.contains(binding.morphName) else { continue }
+                    let weight = enabled ? binding.onWeight : binding.offWeight
+                    exprCtrl.setCustomExpressionWeight(
+                        AssetRecipeStore.outfitMorphInternalPrefix + binding.morphName,
+                        weight: weight
+                    )
+                }
             }
-            setOutfitMorph("Body2 ShapeKey-Dress", weight: outfitState.showDress ? 1.0 : 0.0)
-            setOutfitMorph("Pantyhose ShapeKey-Dress", weight: outfitState.showDress ? 1.0 : 0.0)
-            setOutfitMorph("Body2 ShapeKey-Pantyhose", weight: outfitState.showPantyhose ? 1.0 : 0.0)
-            setOutfitMorph("Body2 ShapeKey-Shoes", weight: outfitState.showShoes ? 1.0 : 0.0)
-            setOutfitMorph("Pantyhose ShapeKey-Shoes", weight: outfitState.showShoes ? 1.0 : 0.0)
-            setOutfitMorph("ClothesPart-HairBandOff", weight: outfitState.showHairBand ? 0.0 : 1.0)
-            setOutfitMorph("ClothesPart-ChestRibbonOff", weight: outfitState.showChestRibbon ? 0.0 : 1.0)
-            setOutfitMorph("HairPart-SideOff", weight: outfitState.showHairSide ? 0.0 : 1.0)
         }
 
         poseController.applyHairStyle(outfitState.hairStyle, profile: activeProfile, to: model)
         model.updateNodeTransforms()
-        AppLogger.shared.info("Outfit", "Applied outfit: dress=\(outfitState.showDress), pantyhose=\(outfitState.showPantyhose), shoes=\(outfitState.showShoes), band=\(outfitState.showHairBand), ribbon=\(outfitState.showChestRibbon), side=\(outfitState.showHairSide), hair=\(outfitState.hairStyle.rawValue)")
+        if !rules.isEmpty || hasHairStyleControls {
+            AppLogger.shared.info(
+                "Outfit",
+                "Applied outfit (profile=\(activeProfile.id)): disabled=\(Array(outfitState.disabledToggleIDs).sorted()), hair=\(outfitState.hairStyle.rawValue)"
+            )
+        }
     }
 
     func syncPropRendererMode() {
@@ -143,14 +136,13 @@ extension PetController {
         }
     }
 
-    /// Gently lifts torso & head upright when seated against a sofa/chair backrest.
+    /// Gently lifts torso & head upright when seated against a sofa/chair backrest (profile-driven).
     func applySeatedUprightPostureIfNeeded() {
-        guard sceneActionController.seatedAnchor != nil, let model, let humanoid = model.humanoid else { return }
-        let uprightAdjust: [(VRMHumanoidBone, Float)] = [
-            (.spine, -0.26),
-            (.chest, -0.14),
-            (.head, -0.12),
-        ]
+        let uprightAdjust = activeProfile.seatedUprightAdjustments
+        guard !uprightAdjust.isEmpty,
+              sceneActionController.seatedAnchor != nil,
+              let model,
+              let humanoid = model.humanoid else { return }
         for (bone, pitchRad) in uprightAdjust {
             if let idx = humanoid.getBoneNode(bone), idx < model.nodes.count {
                 let liftQ = simd_quatf(angle: pitchRad, axis: SIMD3<Float>(1, 0, 0))

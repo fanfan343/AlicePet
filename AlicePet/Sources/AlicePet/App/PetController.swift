@@ -165,9 +165,12 @@ final class PetController: NSObject, MTKViewDelegate {
         let (minBounds, maxBounds) = loaded.calculateBoundingBox()
         camera.fit(minBounds: minBounds, maxBounds: maxBounds)
 
-        // Filter out VRMMetalKit's synthetic hand palm spheres & forearm capsules so hand
-        // movements near hips never hook underneath and flip flared skirts upward.
-        if var sb = loaded.springBone, let humanoid = loaded.humanoid, !sb.syntheticColliders.isEmpty {
+        // Profile-gated SpringBone collider filtering (e.g. wide flared skirts where hand palm
+        // spheres could hook underneath the hem). Generic VRMs retain all default colliders.
+        if profile.shouldFilterHandSpringColliders,
+           var sb = loaded.springBone,
+           let humanoid = loaded.humanoid,
+           !sb.syntheticColliders.isEmpty {
             let excludedArmNodes = Set(
                 [VRMHumanoidBone.leftHand, .rightHand, .leftLowerArm, .rightLowerArm]
                     .compactMap { humanoid.getBoneNode($0) }
@@ -177,9 +180,14 @@ final class PetController: NSObject, MTKViewDelegate {
             loaded.springBone = sb
             let removed = beforeCount - sb.syntheticColliders.count
             if removed > 0 {
-                AppLogger.shared.info("Physics", "Filtered \(removed) synthetic hand/forearm SpringBone collider(s) (kept \(sb.syntheticColliders.count) leg/body/head colliders)")
+                AppLogger.shared.info("Physics", "Filtered \(removed) synthetic hand/forearm SpringBone collider(s) per profile '\(profile.id)' (kept \(sb.syntheticColliders.count))")
             }
         }
+
+        // Propagate optional skirt clearance cone scale to all VMC/AI ArmIK channels
+        animationMixer.externalChannel.skirtClearanceScale = profile.skirtClearanceScale
+        animationMixer.ardyChannel.skirtClearanceScale = profile.skirtClearanceScale
+        animationMixer.audioFaceChannel.skirtClearanceScale = profile.skirtClearanceScale
 
         renderer.loadModel(loaded)
         applyLightingAndOutline()

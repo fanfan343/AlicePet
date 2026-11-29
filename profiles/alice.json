@@ -14,6 +14,55 @@
     "ClothesPart-ChestRibbonOff",
     "HairPart-SideOff"
   ],
+  "outfitToggles": [
+    {
+      "id": "dress",
+      "title": "连衣裙 (Dress)",
+      "nodeName": "Clothes",
+      "morphs": [
+        { "morphName": "Body2 ShapeKey-Dress", "onWeight": 1.0, "offWeight": 0.0 },
+        { "morphName": "Pantyhose ShapeKey-Dress", "onWeight": 1.0, "offWeight": 0.0 }
+      ]
+    },
+    {
+      "id": "pantyhose",
+      "title": "丝袜 (Pantyhose)",
+      "nodeName": "Pantyhose",
+      "morphs": [
+        { "morphName": "Body2 ShapeKey-Pantyhose", "onWeight": 1.0, "offWeight": 0.0 }
+      ]
+    },
+    {
+      "id": "shoes",
+      "title": "鞋子 (Shoes)",
+      "nodeName": "Shoes",
+      "morphs": [
+        { "morphName": "Body2 ShapeKey-Shoes", "onWeight": 1.0, "offWeight": 0.0 },
+        { "morphName": "Pantyhose ShapeKey-Shoes", "onWeight": 1.0, "offWeight": 0.0 }
+      ]
+    },
+    {
+      "id": "hairband",
+      "title": "发箍 (HairBand)",
+      "morphs": [
+        { "morphName": "ClothesPart-HairBandOff", "onWeight": 0.0, "offWeight": 1.0 }
+      ]
+    },
+    {
+      "id": "ribbon",
+      "title": "胸前蝴蝶结 (ChestRibbon)",
+      "morphs": [
+        { "morphName": "ClothesPart-ChestRibbonOff", "onWeight": 0.0, "offWeight": 1.0 }
+      ]
+    },
+    {
+      "id": "hairside",
+      "title": "侧发 (HairSide)",
+      "morphs": [
+        { "morphName": "HairPart-SideOff", "onWeight": 0.0, "offWeight": 1.0 }
+      ]
+    }
+  ],
   "hairStyles": {
     "HairStyleA": [],
     "HairStyleB": [
@@ -28,5 +77,8 @@
     ]
   },
   "bookPropOffset": [0.0, 0.90, 0.31],
-  "bookTiltRad": 0.46
+  "bookTiltRad": 0.46,
+  "skirtClearanceScale": 2.15,
+  "filterHandSpringColliders": true,
+  "seatedUprightPitchRad": [-0.26, -0.14, -0.12]
 }

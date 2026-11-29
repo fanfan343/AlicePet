@@ -273,28 +273,24 @@ extension AppDelegate {
 
         if controller.hasAnyOutfitControls || controller.hasHairStyleControls {
             let outfitMenu = NSMenu()
-            let outfitToggles: [(String, OutfitToggleKind, Selector, Bool)] = [
-                ("连衣裙 (Dress)", .dress, #selector(toggleOutfitDress), controller.outfitState.showDress),
-                ("丝袜 (Pantyhose)", .pantyhose, #selector(toggleOutfitPantyhose), controller.outfitState.showPantyhose),
-                ("鞋子 (Shoes)", .shoes, #selector(toggleOutfitShoes), controller.outfitState.showShoes),
-                ("发箍 (HairBand)", .hairBand, #selector(toggleOutfitHairBand), controller.outfitState.showHairBand),
-                ("胸前蝴蝶结 (ChestRibbon)", .chestRibbon, #selector(toggleOutfitChestRibbon), controller.outfitState.showChestRibbon),
-                ("侧发 (HairSide)", .hairSide, #selector(toggleOutfitHairSide), controller.outfitState.showHairSide),
-            ]
-            for (title, kind, sel, active) in outfitToggles {
-                let supported = controller.isOutfitToggleSupported(kind)
+            for rule in controller.activeProfile.resolvedOutfitToggles {
+                let supported = controller.isOutfitToggleSupported(rule)
+                let active = controller.outfitState.isEnabled(rule.id)
                 let item = NSMenuItem(
-                    title: supported ? title : "\(title) · 当前模型不含",
-                    action: supported ? sel : nil,
+                    title: supported ? rule.title : "\(rule.title) · 当前模型不含",
+                    action: supported ? #selector(toggleOutfitRule(_:)) : nil,
                     keyEquivalent: ""
                 )
                 item.target = self
+                item.representedObject = rule.id
                 item.isEnabled = supported
                 item.state = (supported && active) ? .on : .off
                 outfitMenu.addItem(item)
             }
             if controller.hasHairStyleControls {
-                outfitMenu.addItem(.separator())
+                if !controller.activeProfile.resolvedOutfitToggles.isEmpty {
+                    outfitMenu.addItem(.separator())
+                }
                 for style in HairStyleOption.allCases {
                     let item = NSMenuItem(title: style.displayTitle, action: #selector(selectHairStyle(_:)), keyEquivalent: "")
                     item.target = self

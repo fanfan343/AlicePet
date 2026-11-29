@@ -34,16 +34,8 @@ func runHeadlessSnapshot(modelURL: URL, outputPath: String) -> Never {
             controller.setHandGesture(hand, side: .both)
         }
         if let offList = parseCLIArg("--outfit-off") {
-            for key in offList.split(separator: ",").map({ $0.trimmingCharacters(in: .whitespaces).lowercased() }) {
-                switch key {
-                case "dress": controller.outfitState.showDress = false
-                case "pantyhose": controller.outfitState.showPantyhose = false
-                case "shoes": controller.outfitState.showShoes = false
-                case "hairband": controller.outfitState.showHairBand = false
-                case "ribbon": controller.outfitState.showChestRibbon = false
-                case "hairside": controller.outfitState.showHairSide = false
-                default: break
-                }
+            for key in offList.split(separator: ",").map({ $0.trimmingCharacters(in: .whitespaces).lowercased() }) where !key.isEmpty {
+                controller.outfitState.setEnabled(key, false)
             }
             controller.applyOutfitState()
         }

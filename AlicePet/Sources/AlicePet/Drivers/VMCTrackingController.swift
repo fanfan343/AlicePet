@@ -91,6 +91,7 @@ final class VMCTrackingController {
         }
         return min(max(peak, 0), 1)
     }
+    var skirtClearanceScale: Float? = nil
     private(set) var lastArmIKDiagnostics: [ArmIKRetargeter.ArmDiagnostics] = []
     private var restWorldCacheModelID: ObjectIdentifier?
     private var restWorldCache: [VRMHumanoidBone: simd_quatf] = [:]
@@ -241,7 +242,12 @@ final class VMCTrackingController {
         wasDrivingStream = true
         let snapshot = driver.frame
         if enablesProportionalArmIK {
-            lastArmIKDiagnostics = ArmIKRetargeter.apply(to: model, frame: snapshot, convention: driver.convention)
+            lastArmIKDiagnostics = ArmIKRetargeter.apply(
+                to: model,
+                frame: snapshot,
+                convention: driver.convention,
+                skirtClearanceScale: skirtClearanceScale
+            )
         } else {
             lastArmIKDiagnostics = []
         }
@@ -269,7 +275,12 @@ final class VMCTrackingController {
         let applied = driver.apply(to: model, controller: nil)
         if applied {
             if enablesProportionalArmIK {
-                lastArmIKDiagnostics = ArmIKRetargeter.apply(to: model, frame: driver.frame, convention: driver.convention)
+                lastArmIKDiagnostics = ArmIKRetargeter.apply(
+                    to: model,
+                    frame: driver.frame,
+                    convention: driver.convention,
+                    skirtClearanceScale: skirtClearanceScale
+                )
             } else {
                 lastArmIKDiagnostics = []
             }

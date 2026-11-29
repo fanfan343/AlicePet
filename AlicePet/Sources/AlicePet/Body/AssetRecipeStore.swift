@@ -110,13 +110,25 @@ enum HairStyleOption: String, CaseIterable {
 }
 
 struct OutfitState: Equatable {
-    var showDress: Bool = true
-    var showPantyhose: Bool = true
-    var showShoes: Bool = true
-    var showHairBand: Bool = true
-    var showChestRibbon: Bool = true
-    var showHairSide: Bool = true
+    var disabledToggleIDs: Set<String> = []
     var hairStyle: HairStyleOption = .styleA
+
+    func isEnabled(_ id: String) -> Bool {
+        !disabledToggleIDs.contains(id.lowercased())
+    }
+
+    mutating func setEnabled(_ id: String, _ enabled: Bool) {
+        let key = id.lowercased()
+        if enabled {
+            disabledToggleIDs.remove(key)
+        } else {
+            disabledToggleIDs.insert(key)
+        }
+    }
+
+    mutating func toggle(_ id: String) {
+        setEnabled(id, !isEnabled(id))
+    }
 }
 
 // MARK: - Asset Recipe Store
