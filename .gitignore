@@ -34,6 +34,9 @@ services/**/*.onnx.data
 services/**/*.m4a
 services/ardy/models/
 services/tts/models/a2f_claire/
+services/scene/coreml_models/
+*.mlpackage/
+*.mlmodelc/
 services/**/*.npz
 services/**/*.pt
 services/**/*.ckpt
