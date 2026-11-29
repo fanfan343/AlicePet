@@ -281,9 +281,7 @@ final class PetController: NSObject, MTKViewDelegate {
             _ = refreshSceneState(aspect: aspect)
         }
 
-        let useGaussianRoom = pictureWorldRenderer.hasActiveGaussianSplat
-        if !useGaussianRoom,
-           pictureWorldRenderer.hasOpaqueBackground,
+        if pictureWorldRenderer.hasOpaqueBackground,
            let colorTex = descriptor.colorAttachments[0].texture,
            let depthTex = descriptor.depthAttachment.texture {
             pictureWorldRenderer.encodePrepass(
@@ -297,29 +295,14 @@ final class PetController: NSObject, MTKViewDelegate {
         }
 
         let drawProps = propRenderer.hasActiveProps
-        if drawProps || useGaussianRoom {
-            descriptor.colorAttachments[0].storeAction = (descriptor.colorAttachments[0].resolveTexture != nil && !useGaussianRoom)
+        if drawProps {
+            descriptor.colorAttachments[0].storeAction = (descriptor.colorAttachments[0].resolveTexture != nil)
                 ? .storeAndMultisampleResolve
                 : .store
             descriptor.depthAttachment.storeAction = .store
         }
 
         renderer.draw(in: view, commandBuffer: commandBuffer, renderPassDescriptor: descriptor)
-
-        if useGaussianRoom,
-           let cfg = pictureWorldRenderer.config,
-           let colorTex = descriptor.colorAttachments[0].texture,
-           let depthTex = descriptor.depthAttachment.texture {
-            pictureWorldRenderer.gaussianRenderer.encodeOverlayPass(
-                commandBuffer: commandBuffer,
-                colorTexture: colorTex,
-                resolveTexture: drawProps ? nil : descriptor.colorAttachments[0].resolveTexture,
-                depthTexture: depthTex,
-                projectionMatrix: renderer.projectionMatrix,
-                worldViewMatrix: renderer.viewMatrix,
-                baseConfig: cfg
-            )
-        }
 
         if drawProps,
            let colorTex = descriptor.colorAttachments[0].texture,

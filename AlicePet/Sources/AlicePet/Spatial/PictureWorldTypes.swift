@@ -78,6 +78,38 @@ struct PictureWorldSceneConfig: Codable {
         )
     }
 
+    /// Clones this scene config replacing camera extrinsics, vertical FOV, spawn, walkable bounds,
+    /// and 2D walkable grid with geometry fitted directly from a 3DGS `.ply`/`.spz` point cloud.
+    func withGaussianAlignment(
+        geometry: SceneGeometryBuilder.BuiltGeometry,
+        fovYDegrees: Float,
+        depthWidth: Int,
+        depthHeight: Int
+    ) -> PictureWorldSceneConfig {
+        PictureWorldSceneConfig(
+            version: version,
+            name: name,
+            imageWidth: imageWidth,
+            imageHeight: imageHeight,
+            depthWidth: depthWidth,
+            depthHeight: depthHeight,
+            fovYDegrees: fovYDegrees,
+            cameraPosition: [geometry.camPos.x, geometry.camPos.y, geometry.camPos.z],
+            cameraTarget: [geometry.camTarget.x, geometry.camTarget.y, geometry.camTarget.z],
+            cameraUp: [geometry.camUp.x, geometry.camUp.y, geometry.camUp.z],
+            avatarSpawnPosition: [geometry.spawnWorld.x, geometry.spawnWorld.y, geometry.spawnWorld.z],
+            avatarSpawnYawRad: avatarSpawnYawRad,
+            avatarScale: avatarScale,
+            walkBoundsMin: geometry.walkBoundsMin,
+            walkBoundsMax: geometry.walkBoundsMax,
+            nearClip: nearClip,
+            farClip: farClip,
+            lightingPreset: lightingPreset,
+            anchors: anchors,
+            walkableGrid: geometry.walkableGrid
+        )
+    }
+
     private func vec3(_ arr: [Float], fallback: SIMD3<Float>) -> SIMD3<Float> {
         guard arr.count == 3 else { return fallback }
         return SIMD3<Float>(arr[0], arr[1], arr[2])
@@ -146,18 +178,29 @@ enum PictureWorldShaders {
         sampler nearSampler [[sampler(1)]],
         constant PictureWorldUniforms& u [[buffer(0)]]
     ) {
-        float2 uv = in.screenUV * u.uvScale + u.uvOffset;
-        float4 col = bgTex.sample(linSampler, uv);
-        float d = depthTex.sample(nearSampler, uv).r + u.camPos.w;
-        d = clamp(d, u.nearZ + 0.001, u.farZ - 0.001);
+        float2 photoUV = in.screenUV * u.uvScale + u.uvOffset;
+        bool isCachedGS = (u.camRight.w > 0.5);
+        float2 texUV = isCachedGS ? in.screenUV : photoUV;
+        float4 col = bgTex.sample(linSampler, texUV);
+        float4 depSample = depthTex.sample(nearSampler, texUV);
+        float d;
+        if (isCachedGS) {
+            if (col.a > 0.01) {
+                col.rgb /= col.a;
+            }
+            d = (depSample.g > 0.01) ? (depSample.r / depSample.g) : (u.farZ - 0.001);
+        } else {
+            d = depSample.r;
+        }
+        d = clamp(d + u.camPos.w, u.nearZ + 0.001, u.farZ - 0.001);
 
         // Exact Metal [0, 1] perspective depth matching our off-axis projection matrix
         float zNdc = (u.farZ / (u.farZ - u.nearZ)) * (1.0 - (u.nearZ / d));
 
-        // Soft floor contact shadow grounded at avatarFootPos using exact image-UV ray reconstruction
+        // Soft floor contact shadow grounded at avatarFootPos using exact ray reconstruction
         if (u.shadowParams.w > 0.5) {
-            float rayX = (uv.x * 2.0 - 1.0) * u.imgTanHalfFovX;
-            float rayY = (1.0 - uv.y * 2.0) * u.imgTanHalfFovY;
+            float rayX = (photoUV.x * 2.0 - 1.0) * u.imgTanHalfFovX;
+            float rayY = (1.0 - photoUV.y * 2.0) * u.imgTanHalfFovY;
             float3 rayDir = u.camFwd.xyz
                 + u.camRight.xyz * rayX
                 + u.camUp.xyz * rayY;

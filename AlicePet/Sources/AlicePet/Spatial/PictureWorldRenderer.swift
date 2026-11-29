@@ -29,23 +29,39 @@ final class PictureWorldRenderer {
     }
 
     private let device: MTLDevice
+    private let colorFormat: MTLPixelFormat
     private let pipelineMSAA: MTLRenderPipelineState
     private let pipelineSingle: MTLRenderPipelineState
     private let depthState: MTLDepthStencilState
     private let linearSampler: MTLSamplerState
     private let nearestSampler: MTLSamplerState
-    let gaussianRenderer: GaussianRoomRenderer
+    /// Lazily allocated only when a 3DGS `.ply`/`.spz` room is actually opened (0 GPU/VRAM when unused).
+    private var _gaussianRenderer: GaussianRoomRenderer?
+    var gaussianRendererIfLoaded: GaussianRoomRenderer? { _gaussianRenderer }
+    var onGaussianStateChanged: (() -> Void)?
 
-    private(set) var config: PictureWorldSceneConfig?
+    private var baseConfig: PictureWorldSceneConfig?
+    private var gaussianAlignedConfig: PictureWorldSceneConfig?
+    var config: PictureWorldSceneConfig? {
+        hasActiveGaussianSplat ? (gaussianAlignedConfig ?? baseConfig) : baseConfig
+    }
     private(set) var sceneFolderURL: URL?
     /// True when Picture-World is running in empty transparent backdrop mode (no 2D photo/depth map).
     private(set) var isEmptyTransparentMode: Bool = false
-    /// Parsed walkable floor grid for the active scene (nil for hand-authored scenes without one).
-    private(set) var roomGrid: WalkableGrid.ParsedGrid?
+    /// Parsed walkable floor grid for the active scene (auto-switches between DepthPro2 and 3DGS alignment).
+    private var baseRoomGrid: WalkableGrid.ParsedGrid?
+    private var gaussianRoomGrid: WalkableGrid.ParsedGrid?
+    var roomGrid: WalkableGrid.ParsedGrid? {
+        hasActiveGaussianSplat ? (gaussianRoomGrid ?? baseRoomGrid) : baseRoomGrid
+    }
     private var bgTexture: MTLTexture?
     private var depthTexture: MTLTexture?
-    /// CPU-side copy of MoGe-2 metric depth for O(1) occlusion & ray unprojection queries.
-    var depthMeters: [Float] = []
+    /// CPU-side metric depth for O(1) occlusion & ray unprojection queries.
+    private var baseDepthMeters: [Float] = []
+    private var gaussianDepthMeters: [Float] = []
+    var depthMeters: [Float] {
+        (hasActiveGaussianSplat && !gaussianDepthMeters.isEmpty) ? gaussianDepthMeters : baseDepthMeters
+    }
 
     /// Live avatar world offset on the room floor (Y=0 is the fitted floor plane).
     var avatarWorldPosition: SIMD3<Float> = .zero
@@ -62,22 +78,95 @@ final class PictureWorldRenderer {
     var lastIsNearBoundary: Bool = false
 
     var isActive: Bool {
-        config != nil && (isEmptyTransparentMode || (bgTexture != nil && depthTexture != nil))
+        baseConfig != nil && (isEmptyTransparentMode || (bgTexture != nil && depthTexture != nil))
     }
 
     var hasOpaqueBackground: Bool {
-        config != nil && !isEmptyTransparentMode && (gaussianRenderer.isActive || (bgTexture != nil && depthTexture != nil))
+        baseConfig != nil && !isEmptyTransparentMode && (hasActiveGaussianSplat || (bgTexture != nil && depthTexture != nil))
     }
 
     var hasActiveGaussianSplat: Bool {
-        config != nil && !isEmptyTransparentMode && gaussianRenderer.isActive
+        baseConfig != nil && !isEmptyTransparentMode && (_gaussianRenderer?.isActive ?? false)
+    }
+
+    func ensureGaussianRenderer() -> GaussianRoomRenderer? {
+        if let existing = _gaussianRenderer { return existing }
+        do {
+            let gs = try GaussianRoomRenderer(device: device, colorFormat: colorFormat)
+            gs.onStateChanged = { [weak self] in
+                self?.onGaussianStateChanged?()
+            }
+            gs.onGeometryAligned = { [weak self] geom, fovYDeg, depthGrid, dW, dH in
+                self?.applyGaussianAlignment(geometry: geom, fovYDegrees: fovYDeg, depthGrid: depthGrid, depthWidth: dW, depthHeight: dH)
+            }
+            _gaussianRenderer = gs
+            return gs
+        } catch {
+            AppLogger.shared.error("3DGS", "Failed to initialize lazy GaussianRoomRenderer: \(error)")
+            return nil
+        }
+    }
+
+    private func applyGaussianAlignment(
+        geometry: SceneGeometryBuilder.BuiltGeometry,
+        fovYDegrees: Float,
+        depthGrid: [Float],
+        depthWidth: Int,
+        depthHeight: Int
+    ) {
+        guard let base = baseConfig else { return }
+        let aligned = base.withGaussianAlignment(
+            geometry: geometry,
+            fovYDegrees: fovYDegrees,
+            depthWidth: depthWidth,
+            depthHeight: depthHeight
+        )
+        let wasNearBaseSpawn = simd_length(avatarWorldPosition - base.spawnPos) < 0.08
+        self.gaussianAlignedConfig = aligned
+        self.gaussianRoomGrid = WalkableGrid.ParsedGrid(grid: geometry.walkableGrid)
+        self.gaussianDepthMeters = depthGrid
+        if wasNearBaseSpawn {
+            self.avatarWorldPosition = aligned.spawnPos
+        }
+    }
+
+    func loadGaussianSplatAsync(from url: URL, onLoaded: (@MainActor () -> Void)? = nil) {
+        guard let gs = ensureGaussianRenderer() else { return }
+        let cfg = baseConfig
+        let aspect = cfg.map { Float($0.imageWidth) / max(Float($0.imageHeight), 1.0) } ?? (16.0 / 9.0)
+        let fovY = cfg?.fovYDegrees ?? 40.0
+        gs.isEnabled = true
+        gs.loadAsync(from: url, fallbackAspect: aspect, fallbackFovYDegrees: fovY, onLoaded: onLoaded)
+    }
+
+    func loadGaussianSplatAndWait(from url: URL) async throws {
+        guard let gs = ensureGaussianRenderer() else {
+            throw NSError(domain: "AlicePet.3DGS", code: 5, userInfo: [NSLocalizedDescriptionKey: "GaussianRoomRenderer unavailable"])
+        }
+        let cfg = baseConfig
+        let aspect = cfg.map { Float($0.imageWidth) / max(Float($0.imageHeight), 1.0) } ?? (16.0 / 9.0)
+        let fovY = cfg?.fovYDegrees ?? 40.0
+        gs.isEnabled = true
+        try await gs.loadAndWait(from: url, fallbackAspect: aspect, fallbackFovYDegrees: fovY)
+    }
+
+    func toggleGaussianParallaxMode() {
+        guard let gs = _gaussianRenderer else { return }
+        gs.isEnabled.toggle()
+        if !gs.isEnabled {
+            gs.resetParallax()
+        } else {
+            gs.invalidateCache()
+        }
+        if let cfg = config {
+            avatarWorldPosition = cfg.spawnPos
+        }
+        onGaussianStateChanged?()
     }
 
     init(device: MTLDevice, colorFormat: MTLPixelFormat = .bgra8Unorm, depthFormat: MTLPixelFormat = .depth32Float, sampleCount: Int = 4) throws {
         self.device = device
-        self.gaussianRenderer = try GaussianRoomRenderer(
-            device: device, colorFormat: colorFormat, depthFormat: depthFormat, sampleCount: sampleCount
-        )
+        self.colorFormat = colorFormat
 
         let library = try device.makeLibrary(source: PictureWorldShaders.metalSource, options: nil)
         guard let vs = library.makeFunction(name: "picture_world_vs"),
@@ -138,13 +227,17 @@ final class PictureWorldRenderer {
         let bgTex = try loadBGRA8Texture(from: bgURL)
         let (depthTex, depthCPU) = try loadDepthFloat32Texture(from: depthURL, width: cfg.depthWidth, height: cfg.depthHeight)
 
-        self.config = cfg
+        self._gaussianRenderer?.unload()
+        self.baseConfig = cfg
+        self.gaussianAlignedConfig = nil
         self.sceneFolderURL = folderURL
         self.isEmptyTransparentMode = false
-        self.roomGrid = cfg.walkableGrid.map { WalkableGrid.ParsedGrid(grid: $0) }
+        self.baseRoomGrid = cfg.walkableGrid.map { WalkableGrid.ParsedGrid(grid: $0) }
+        self.gaussianRoomGrid = nil
         self.bgTexture = bgTex
         self.depthTexture = depthTex
-        self.depthMeters = depthCPU
+        self.baseDepthMeters = depthCPU
+        self.gaussianDepthMeters.removeAll(keepingCapacity: false)
         self.avatarWorldPosition = cfg.spawnPos
         self.avatarWorldYaw = cfg.avatarSpawnYawRad
         self.canvasZoom = 1.0
@@ -152,13 +245,12 @@ final class PictureWorldRenderer {
         self.lastARDYRootXZ = nil
         self.lastBoundaryContacts = []
         self.lastIsNearBoundary = false
-        self.gaussianRenderer.unload()
 
         let fm = FileManager.default
         let splatCandidates = ["bg.spz", "bg.ply", "scene.spz", "scene.ply"]
         if let splatName = splatCandidates.first(where: { fm.fileExists(atPath: folderURL.appendingPathComponent($0).path) }) {
             let splatURL = folderURL.appendingPathComponent(splatName)
-            self.gaussianRenderer.loadAsync(from: splatURL)
+            loadGaussianSplatAsync(from: splatURL)
         }
 
         AppLogger.shared.info(
@@ -170,15 +262,18 @@ final class PictureWorldRenderer {
     /// Activates Picture-World Mode 2 without a 2D image background (transparent desktop backdrop)
     /// so the user can observe ARDY free-roaming locomotion & gestures on an empty floor.
     func loadEmptyTransparentRoom() {
-        gaussianRenderer.unload()
+        _gaussianRenderer?.unload()
         let cfg = PictureWorldSceneConfig.emptyTransparentRoom()
-        self.config = cfg
+        self.baseConfig = cfg
+        self.gaussianAlignedConfig = nil
         self.sceneFolderURL = nil
         self.isEmptyTransparentMode = true
-        self.roomGrid = nil
+        self.baseRoomGrid = nil
+        self.gaussianRoomGrid = nil
         self.bgTexture = nil
         self.depthTexture = nil
-        self.depthMeters.removeAll(keepingCapacity: false)
+        self.baseDepthMeters.removeAll(keepingCapacity: false)
+        self.gaussianDepthMeters.removeAll(keepingCapacity: false)
         self.avatarWorldPosition = cfg.spawnPos
         self.avatarWorldYaw = cfg.avatarSpawnYawRad
         self.canvasZoom = 1.0
@@ -190,14 +285,17 @@ final class PictureWorldRenderer {
     }
 
     func unloadScene() {
-        gaussianRenderer.unload()
-        config = nil
+        _gaussianRenderer?.unload()
+        baseConfig = nil
+        gaussianAlignedConfig = nil
         sceneFolderURL = nil
         isEmptyTransparentMode = false
-        roomGrid = nil
+        baseRoomGrid = nil
+        gaussianRoomGrid = nil
         bgTexture = nil
         depthTexture = nil
-        depthMeters.removeAll(keepingCapacity: false)
+        baseDepthMeters.removeAll(keepingCapacity: false)
+        gaussianDepthMeters.removeAll(keepingCapacity: false)
         avatarWorldPosition = .zero
         avatarWorldYaw = 0.0
         canvasZoom = 1.0
@@ -228,7 +326,7 @@ final class PictureWorldRenderer {
     func resetCanvasAndAvatarToOrigin() {
         canvasZoom = 1.0
         canvasPanUV = .zero
-        gaussianRenderer.resetParallax()
+        _gaussianRenderer?.resetParallax()
         if let cfg = config {
             avatarWorldPosition = cfg.spawnPos
             avatarWorldYaw = cfg.avatarSpawnYawRad
@@ -304,8 +402,8 @@ final class PictureWorldRenderer {
         proj.columns.3 = SIMD4<Float>(0, 0, zs * near, 0)
 
         let view: matrix_float4x4
-        if gaussianRenderer.isActive {
-            let pose = gaussianRenderer.parallaxCameraPose(baseConfig: cfg)
+        if let gs = _gaussianRenderer, gs.isActive {
+            let pose = gs.parallaxCameraPose(baseConfig: cfg)
             view = OrbitCamera.lookAt(eye: pose.eye, center: pose.target, up: pose.up)
         } else {
             view = OrbitCamera.lookAt(eye: cfg.camPos, center: cfg.camTarget, up: cfg.camUp)
@@ -317,12 +415,45 @@ final class PictureWorldRenderer {
         commandBuffer: MTLCommandBuffer,
         colorTexture: MTLTexture,
         depthTexture targetDepth: MTLTexture,
-        viewportAspect: Float
+        viewportAspect: Float,
+        synchronousGaussian: Bool = false
     ) {
         guard let cfg = config,
-              let bgTex = bgTexture,
-              let depTex = depthTexture,
               let mats = cameraMatrices(viewportAspect: viewportAspect) else { return }
+
+        let activeBgTex: MTLTexture
+        let activeDepTex: MTLTexture
+        let isCachedGS: Float
+        let activeCamPos: SIMD3<Float>
+        let activeCamTarget: SIMD3<Float>
+        let activeCamUp: SIMD3<Float>
+
+        if let gs = _gaussianRenderer, gs.isActive,
+           let baked = gs.ensureBakedTextures(
+               commandBuffer: commandBuffer,
+               targetSize: (colorTexture.width, colorTexture.height),
+               projectionMatrix: mats.projection,
+               worldViewMatrix: mats.view,
+               baseConfig: cfg,
+               synchronous: synchronousGaussian
+           ) {
+            activeBgTex = baked.color
+            activeDepTex = baked.depthAccum
+            isCachedGS = 1.0
+            let pose = gs.parallaxCameraPose(baseConfig: cfg)
+            activeCamPos = pose.eye
+            activeCamTarget = pose.target
+            activeCamUp = pose.up
+        } else if let bgTex = bgTexture, let depTex = depthTexture {
+            activeBgTex = bgTex
+            activeDepTex = depTex
+            isCachedGS = 0.0
+            activeCamPos = cfg.camPos
+            activeCamTarget = cfg.camTarget
+            activeCamUp = cfg.camUp
+        } else {
+            return
+        }
 
         let rpd = MTLRenderPassDescriptor()
         rpd.colorAttachments[0].texture = colorTexture
@@ -337,8 +468,8 @@ final class PictureWorldRenderer {
 
         guard let encoder = commandBuffer.makeRenderCommandEncoder(descriptor: rpd) else { return }
 
-        let fwd = simd_normalize(cfg.camTarget - cfg.camPos)
-        let right = simd_normalize(simd_cross(fwd, cfg.camUp))
+        let fwd = simd_normalize(activeCamTarget - activeCamPos)
+        let right = simd_normalize(simd_cross(fwd, activeCamUp))
         let up = simd_normalize(simd_cross(right, fwd))
 
         var uniforms = Uniforms(
@@ -348,8 +479,8 @@ final class PictureWorldRenderer {
             farZ: cfg.farZ,
             imgTanHalfFovX: mats.imgTanHalfFov.x,
             imgTanHalfFovY: mats.imgTanHalfFov.y,
-            camPos: SIMD4<Float>(cfg.camPos, depthBiasMeters),
-            camRight: SIMD4<Float>(right, 0),
+            camPos: SIMD4<Float>(activeCamPos, depthBiasMeters),
+            camRight: SIMD4<Float>(right, isCachedGS),
             camUp: SIMD4<Float>(up, 0),
             camFwd: SIMD4<Float>(fwd, 0),
             avatarFootPos: SIMD4<Float>(avatarWorldPosition, 1),
@@ -359,8 +490,8 @@ final class PictureWorldRenderer {
         let pso = (colorTexture.sampleCount > 1) ? pipelineMSAA : pipelineSingle
         encoder.setRenderPipelineState(pso)
         encoder.setDepthStencilState(depthState)
-        encoder.setFragmentTexture(bgTex, index: 0)
-        encoder.setFragmentTexture(depTex, index: 1)
+        encoder.setFragmentTexture(activeBgTex, index: 0)
+        encoder.setFragmentTexture(activeDepTex, index: 1)
         encoder.setFragmentSamplerState(linearSampler, index: 0)
         encoder.setFragmentSamplerState(nearestSampler, index: 1)
         encoder.setFragmentBytes(&uniforms, length: MemoryLayout<Uniforms>.stride, index: 0)

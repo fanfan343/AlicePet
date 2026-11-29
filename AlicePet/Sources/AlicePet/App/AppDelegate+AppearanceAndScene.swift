@@ -202,11 +202,7 @@ extension AppDelegate {
     }
 
     @objc func toggleGaussianParallaxMode() {
-        let gs = controller.pictureWorldRenderer.gaussianRenderer
-        gs.isEnabled.toggle()
-        if !gs.isEnabled {
-            gs.resetParallax()
-        }
+        controller.pictureWorldRenderer.toggleGaussianParallaxMode()
         refreshMenus()
     }
 
@@ -221,8 +217,7 @@ extension AppDelegate {
         ]
         panel.prompt = "加载 3D 高斯 (.ply / .spz)"
         if panel.runModal() == .OK, let url = panel.url {
-            controller.pictureWorldRenderer.gaussianRenderer.isEnabled = true
-            controller.pictureWorldRenderer.gaussianRenderer.loadAsync(from: url) { [weak self] in
+            controller.pictureWorldRenderer.loadGaussianSplatAsync(from: url) { [weak self] in
                 self?.refreshMenus()
             }
             refreshMenus()

@@ -163,8 +163,7 @@ extension PetController {
             throw NSError(domain: "AlicePet", code: 2, userInfo: [NSLocalizedDescriptionKey: "Failed to allocate offscreen textures"])
         }
 
-        let useGaussianRoom = pictureWorldRenderer.hasActiveGaussianSplat
-        let hasOpaqueBG = pictureWorldRenderer.hasOpaqueBackground && !useGaussianRoom
+        let hasOpaqueBG = pictureWorldRenderer.hasOpaqueBackground
         let aspect = Float(width) / Float(height)
         let rpd = MTLRenderPassDescriptor()
         rpd.colorAttachments[0].texture = colorTex
@@ -174,7 +173,7 @@ extension PetController {
 
         rpd.depthAttachment.texture = depthTex
         rpd.depthAttachment.loadAction = hasOpaqueBG ? .load : .clear
-        rpd.depthAttachment.storeAction = (propRenderer.hasActiveProps || useGaussianRoom) ? .store : .dontCare
+        rpd.depthAttachment.storeAction = propRenderer.hasActiveProps ? .store : .dontCare
         rpd.depthAttachment.clearDepth = 1.0
 
         if let pwMats = pictureWorldRenderer.cameraMatrices(viewportAspect: aspect) {
@@ -194,7 +193,8 @@ extension PetController {
                 commandBuffer: commandBuffer,
                 colorTexture: colorTex,
                 depthTexture: depthTex,
-                viewportAspect: aspect
+                viewportAspect: aspect,
+                synchronousGaussian: true
             )
         }
 
@@ -204,18 +204,6 @@ extension PetController {
             commandBuffer: commandBuffer,
             renderPassDescriptor: rpd
         )
-
-        if useGaussianRoom, let cfg = pictureWorldRenderer.config {
-            pictureWorldRenderer.gaussianRenderer.encodeOverlayPass(
-                commandBuffer: commandBuffer,
-                colorTexture: colorTex,
-                resolveTexture: nil,
-                depthTexture: depthTex,
-                projectionMatrix: renderer.projectionMatrix,
-                worldViewMatrix: renderer.viewMatrix,
-                baseConfig: cfg
-            )
-        }
 
         if propRenderer.hasActiveProps {
             propRenderer.drawProps(

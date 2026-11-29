@@ -1,99 +1,182 @@
 import Foundation
 import Metal
-import SplatIO
+import QuartzCore
 import simd
 
-/// Optional on-demand 3D Gaussian Splatting (`.ply` / `.spz` / `.splat`) room renderer.
-/// Reuses `scier/MetalSplatter`'s `SplatIO` parser for all standard 3DGS formats, compiles its
-/// Metal EWA splatting shader at runtime (no offline Xcode MetalToolchain required), uses a
-/// ~12ms 16-bit radix sort on parallax movement (0ms when static), and renders AFTER `VRMRenderer`
-/// with `depthCompare = .less` + `depthWrite = false` for exact soft-edge mutual occlusion
-/// between Alice's 3D VRM mesh and foreground/background 3DGS furniture.
+/// Optional lazily-initialized 3D Gaussian Splatting (`.ply` / `.spz` / `.splat`) room renderer.
+///
+/// Architecture highlights:
+/// - **Lazy**: Zero Metal pipelines or GPU buffers allocated until a 3DGS room is actually opened.
+/// - **Single Source of Truth**: Fits floor plane, world camera, quadratic `groundSurface`, and 2D
+///   `walkableGrid` directly from the `.ply`/`.spz` point cloud so any VRM stands squarely on the floor.
+/// - **60 FPS Static + Smooth Parallax**: Renders 1x non-MSAA into cached MRT color (`bgra8Unorm`) +
+///   alpha-weighted linear depth (`rgba16Float`) textures, runs 16-bit radix sort asynchronously on a
+///   background queue, dynamically downscales during drag (~960px), and freezes the full-res bake
+///   cache after 0.18s idle so static frames cost 0 3DGS draw calls and 0 CPU sorting while keeping
+///   4x MSAA VRM + hardware occlusion + soft floor contact shadow.
 @MainActor
 final class GaussianRoomRenderer {
-    private struct GPUSplat {
-        var posOpacity: SIMD4<Float> // xyz (OpenCV cam space), opacity
-        var colorPad: SIMD4<Float>   // sRGB rgb, 0
-        var covA: SIMD4<Float>       // c00, c01, c02, c11
-        var covB: SIMD4<Float>       // c12, c22, 0, 0
-    }
+    /// Dedicated background worker owning reusable radix-sort scratch memory (0 allocs per sort).
+    private final class RadixSortWorker: @unchecked Sendable {
+        private var keys: [UInt16] = []
+        private var tmpIdx: [UInt32] = []
+        private var tmpKeys: [UInt16] = []
 
-    private struct Uniforms {
-        var view: matrix_float4x4
-        var projection: matrix_float4x4
-        var screenSize: SIMD2<Float>
-        var focal: SIMD2<Float>
+        func sortBackToFront(positions: [SIMD3<Float>], viewZRow: SIMD4<Float>, into outBuffer: MTLBuffer) {
+            let n = positions.count
+            guard n > 0 else { return }
+            if keys.count != n {
+                keys = [UInt16](repeating: 0, count: n)
+                tmpIdx = [UInt32](repeating: 0, count: n)
+                tmpKeys = [UInt16](repeating: 0, count: n)
+            }
+            var countsLo = [Int](repeating: 0, count: 256)
+            var countsHi = [Int](repeating: 0, count: 256)
+
+            let vx = viewZRow.x, vy = viewZRow.y, vz = viewZRow.z, vw = viewZRow.w
+            positions.withUnsafeBufferPointer { posPtr in
+                keys.withUnsafeMutableBufferPointer { keyPtr in
+                    for i in 0..<n {
+                        let p = posPtr[i]
+                        let dist = -(vx * p.x + vy * p.y + vz * p.z + vw)
+                        let k: UInt16
+                        if dist <= 0.05 {
+                            k = 65535
+                        } else {
+                            let norm = min(max(1.0 / (dist * 0.25 + 0.25), 0.0), 1.0)
+                            k = UInt16(norm * 65534.0)
+                        }
+                        keyPtr[i] = k
+                        countsLo[Int(k & 0xFF)] += 1
+                        countsHi[Int(k >> 8)] += 1
+                    }
+                }
+            }
+
+            var offLo = [Int](repeating: 0, count: 256)
+            var offHi = [Int](repeating: 0, count: 256)
+            var sumLo = 0, sumHi = 0
+            for b in 0..<256 {
+                offLo[b] = sumLo; sumLo += countsLo[b]
+                offHi[b] = sumHi; sumHi += countsHi[b]
+            }
+
+            keys.withUnsafeBufferPointer { keyPtr in
+                tmpIdx.withUnsafeMutableBufferPointer { tmpIdxPtr in
+                    tmpKeys.withUnsafeMutableBufferPointer { tmpKeyPtr in
+                        for i in 0..<n {
+                            let k = keyPtr[i]
+                            let bucket = Int(k & 0xFF)
+                            let dst = offLo[bucket]
+                            offLo[bucket] = dst + 1
+                            tmpIdxPtr[dst] = UInt32(i)
+                            tmpKeyPtr[dst] = k
+                        }
+                    }
+                }
+            }
+
+            let dstPtr = outBuffer.contents().assumingMemoryBound(to: UInt32.self)
+            tmpKeys.withUnsafeBufferPointer { tmpKeyPtr in
+                tmpIdx.withUnsafeBufferPointer { tmpIdxPtr in
+                    for i in 0..<n {
+                        let k = tmpKeyPtr[i]
+                        let bucket = Int(k >> 8)
+                        let dst = offHi[bucket]
+                        offHi[bucket] = dst + 1
+                        dstPtr[dst] = tmpIdxPtr[i]
+                    }
+                }
+            }
+        }
     }
 
     private let device: MTLDevice
-    private let pipelineMSAA: MTLRenderPipelineState
-    private let pipelineSingle: MTLRenderPipelineState
-    private let depthTestState: MTLDepthStencilState
+    private let pipelineMRT: MTLRenderPipelineState
+    private let sortQueue = DispatchQueue(label: "com.alicepet.3dgs.radixsort", qos: .userInteractive)
+    private let sortWorker = RadixSortWorker()
 
     private var splatBuffer: MTLBuffer?
-    private var sortedIndexBuffer: MTLBuffer?
+    private var indexBuffers: [MTLBuffer] = []
+    private var activeIndexSlot: Int = 0
+    private var sortGeneration: UInt64 = 0
     private var positionsCPU: [SIMD3<Float>] = []
     private var plyVerticalFovRad: Float?
+    private var isPlyAligned: Bool = false
+
     private var lastSortedViewZ: SIMD4<Float> = .zero
     private var hasSortedOnce: Bool = false
+    private var isSortInFlight: Bool = false
+    private var pendingSortViewZ: SIMD4<Float>?
+    private var loadGeneration: UInt64 = 0
     private var loadTask: Task<Void, Never>?
+
+    // 1x non-MSAA MRT static bake cache
+    private var cacheColorTex: MTLTexture?
+    private var cacheDepthTex: MTLTexture?
+    private var lastBakedView: matrix_float4x4 = matrix_float4x4(0)
+    private var lastBakedProj: matrix_float4x4 = matrix_float4x4(0)
+    private var lastBakedSortGen: UInt64 = 0
+    private var lastBakedWasFullRes: Bool = false
+    private var lastParallaxChangeTime: TimeInterval = 0
 
     private(set) var loadedURL: URL?
     private(set) var isLoading: Bool = false
     private(set) var splatCount: Int = 0
     var isEnabled: Bool = true
     var onStateChanged: (() -> Void)?
+    var onGeometryAligned: ((SceneGeometryBuilder.BuiltGeometry, Float, [Float], Int, Int) -> Void)?
 
     /// Smooth camera parallax offset in camera local axes (right X, up Y, forward Z) in meters.
-    var parallaxOffset: SIMD3<Float> = .zero
+    var parallaxOffset: SIMD3<Float> = .zero {
+        didSet {
+            if parallaxOffset != oldValue {
+                lastParallaxChangeTime = CACurrentMediaTime()
+                lastBakedWasFullRes = false
+            }
+        }
+    }
 
-    var hasLoadedSplats: Bool { splatBuffer != nil && splatCount > 0 }
+    var hasLoadedSplats: Bool { splatBuffer != nil && splatCount > 0 && indexBuffers.count == 2 }
     var isActive: Bool { isEnabled && hasLoadedSplats }
 
-    init(
-        device: MTLDevice,
-        colorFormat: MTLPixelFormat = .bgra8Unorm,
-        depthFormat: MTLPixelFormat = .depth32Float,
-        sampleCount: Int = 4
-    ) throws {
+    init(device: MTLDevice, colorFormat: MTLPixelFormat = .bgra8Unorm) throws {
         self.device = device
         let library = try device.makeLibrary(source: Self.metalSource, options: nil)
         guard let vs = library.makeFunction(name: "gs_splat_vs"),
-              let fs = library.makeFunction(name: "gs_splat_fs") else {
-            throw NSError(domain: "AlicePet.3DGS", code: 1, userInfo: [NSLocalizedDescriptionKey: "Failed to compile 3DGS Metal shaders"])
+              let fs = library.makeFunction(name: "gs_splat_mrt_fs") else {
+            throw NSError(
+                domain: "AlicePet.3DGS",
+                code: 1,
+                userInfo: [NSLocalizedDescriptionKey: "Failed to compile 3DGS Metal shaders"]
+            )
         }
 
-        func makePSO(samples: Int) throws -> MTLRenderPipelineState {
-            let desc = MTLRenderPipelineDescriptor()
-            desc.vertexFunction = vs
-            desc.fragmentFunction = fs
-            desc.rasterSampleCount = max(samples, 1)
-            desc.depthAttachmentPixelFormat = depthFormat
-            let att = desc.colorAttachments[0]!
-            att.pixelFormat = colorFormat
-            att.isBlendingEnabled = true
-            // Premultiplied alpha blending (back-to-front) over already-rendered VRM + empty sky
-            att.sourceRGBBlendFactor = .one
-            att.destinationRGBBlendFactor = .oneMinusSourceAlpha
-            att.sourceAlphaBlendFactor = .one
-            att.destinationAlphaBlendFactor = .oneMinusSourceAlpha
-            return try device.makeRenderPipelineState(descriptor: desc)
-        }
+        let desc = MTLRenderPipelineDescriptor()
+        desc.vertexFunction = vs
+        desc.fragmentFunction = fs
+        desc.rasterSampleCount = 1
+        desc.depthAttachmentPixelFormat = .invalid
 
-        self.pipelineMSAA = try makePSO(samples: sampleCount)
-        self.pipelineSingle = try makePSO(samples: 1)
+        // Attachment 0: premultiplied sRGB color
+        let c0 = desc.colorAttachments[0]!
+        c0.pixelFormat = colorFormat
+        c0.isBlendingEnabled = true
+        c0.sourceRGBBlendFactor = .one
+        c0.destinationRGBBlendFactor = .oneMinusSourceAlpha
+        c0.sourceAlphaBlendFactor = .one
+        c0.destinationAlphaBlendFactor = .oneMinusSourceAlpha
 
-        // Compare each splat against VRM's hardware depth32Float without overwriting depth:
-        //   splat behind Alice  -> fails .less -> Alice stays in front
-        //   splat in front of Alice -> passes .less -> soft-edge Gaussian occludes Alice
-        //   empty pixel (depth=1.0) -> all splats pass .less -> full crisp 3DGS room
-        let dDesc = MTLDepthStencilDescriptor()
-        dDesc.depthCompareFunction = .less
-        dDesc.isDepthWriteEnabled = false
-        guard let ds = device.makeDepthStencilState(descriptor: dDesc) else {
-            throw NSError(domain: "AlicePet.3DGS", code: 2)
-        }
-        self.depthTestState = ds
+        // Attachment 1: alpha-weighted linear depth (RGBA16Float supports hardware blending on Apple M1+)
+        let c1 = desc.colorAttachments[1]!
+        c1.pixelFormat = .rgba16Float
+        c1.isBlendingEnabled = true
+        c1.sourceRGBBlendFactor = .one
+        c1.destinationRGBBlendFactor = .oneMinusSourceAlpha
+        c1.sourceAlphaBlendFactor = .one
+        c1.destinationAlphaBlendFactor = .oneMinusSourceAlpha
+
+        self.pipelineMRT = try device.makeRenderPipelineState(descriptor: desc)
     }
 
     func resetParallax() {
@@ -106,29 +189,41 @@ final class GaussianRoomRenderer {
         parallaxOffset.y = min(max(parallaxOffset.y + deltaY * scale, -0.22), 0.22)
     }
 
+    func invalidateCache() {
+        lastBakedSortGen = 0
+        lastBakedWasFullRes = false
+    }
+
     func unload() {
+        loadGeneration &+= 1
         loadTask?.cancel()
         loadTask = nil
         splatBuffer = nil
-        sortedIndexBuffer = nil
+        indexBuffers.removeAll(keepingCapacity: false)
         positionsCPU.removeAll(keepingCapacity: false)
+        cacheColorTex = nil
+        cacheDepthTex = nil
         splatCount = 0
         hasSortedOnce = false
+        isSortInFlight = false
+        pendingSortViewZ = nil
+        sortGeneration = 0
+        lastBakedSortGen = 0
+        lastBakedWasFullRes = false
+        isPlyAligned = false
         loadedURL = nil
         isLoading = false
         parallaxOffset = .zero
     }
 
-    private struct LoadedPayload: @unchecked Sendable {
-        let splatBuffer: MTLBuffer
-        let indexBuffer: MTLBuffer
-        let positions: [SIMD3<Float>]
-        let count: Int
-        let plyVerticalFovRad: Float?
-    }
-
-    func loadAsync(from url: URL, onLoaded: (@MainActor () -> Void)? = nil) {
+    func loadAsync(
+        from url: URL,
+        fallbackAspect: Float = 16.0 / 9.0,
+        fallbackFovYDegrees: Float = 40.0,
+        onLoaded: (@MainActor () -> Void)? = nil
+    ) {
         unload()
+        let gen = loadGeneration
         isLoading = true
         loadedURL = url
         AppLogger.shared.info("3DGS", "Loading Gaussian splats from '\(url.lastPathComponent)'...")
@@ -136,25 +231,23 @@ final class GaussianRoomRenderer {
 
         loadTask = Task.detached(priority: .userInitiated) { [weak self] in
             do {
-                let payload = try await Self.loadSplatsToMetal(url: url, device: dev)
+                let payload = try await Self.loadSplatsToMetal(
+                    url: url,
+                    device: dev,
+                    fallbackAspect: fallbackAspect,
+                    fallbackFovYDegrees: fallbackFovYDegrees
+                )
                 guard !Task.isCancelled else { return }
                 await MainActor.run {
-                    guard let self else { return }
-                    self.splatBuffer = payload.splatBuffer
-                    self.sortedIndexBuffer = payload.indexBuffer
-                    self.positionsCPU = payload.positions
-                    self.splatCount = payload.count
-                    self.plyVerticalFovRad = payload.plyVerticalFovRad
-                    self.hasSortedOnce = false
-                    self.isLoading = false
-                    AppLogger.shared.info("3DGS", "Ready: \(payload.count) Gaussians from '\(url.lastPathComponent)'")
+                    guard let self, self.loadGeneration == gen else { return }
+                    self.applyLoadedPayload(payload, url: url)
                     onLoaded?()
                     self.onStateChanged?()
                 }
             } catch {
                 guard !Task.isCancelled else { return }
                 await MainActor.run {
-                    guard let self else { return }
+                    guard let self, self.loadGeneration == gen else { return }
                     self.isLoading = false
                     self.loadedURL = nil
                     AppLogger.shared.error("3DGS", "Failed to load '\(url.lastPathComponent)': \(error)")
@@ -164,19 +257,57 @@ final class GaussianRoomRenderer {
         }
     }
 
-    func loadAndWait(from url: URL) async throws {
+    func loadAndWait(
+        from url: URL,
+        fallbackAspect: Float = 16.0 / 9.0,
+        fallbackFovYDegrees: Float = 40.0
+    ) async throws {
         unload()
         isLoading = true
         loadedURL = url
-        let payload = try await Self.loadSplatsToMetal(url: url, device: device)
-        splatBuffer = payload.splatBuffer
-        sortedIndexBuffer = payload.indexBuffer
-        positionsCPU = payload.positions
-        splatCount = payload.count
-        plyVerticalFovRad = payload.plyVerticalFovRad
-        hasSortedOnce = false
-        isLoading = false
-        AppLogger.shared.info("3DGS", "Loaded (sync) \(payload.count) Gaussians from '\(url.lastPathComponent)'")
+        let payload = try await Self.loadSplatsToMetal(
+            url: url,
+            device: device,
+            fallbackAspect: fallbackAspect,
+            fallbackFovYDegrees: fallbackFovYDegrees
+        )
+        applyLoadedPayload(payload, url: url)
+        onStateChanged?()
+    }
+
+    private func applyLoadedPayload(_ payload: LoadedPayload, url: URL) {
+        self.splatBuffer = payload.splatBuffer
+        self.indexBuffers = [payload.indexBufferA, payload.indexBufferB]
+        self.activeIndexSlot = 0
+        self.positionsCPU = payload.positions
+        self.splatCount = payload.count
+        self.plyVerticalFovRad = payload.plyVerticalFovRad
+        self.hasSortedOnce = false
+        self.sortGeneration = 0
+        self.lastBakedSortGen = 0
+        self.lastBakedWasFullRes = false
+        self.isLoading = false
+
+        if let geom = payload.alignedGeometry, let fovYDeg = payload.alignedFovYDegrees {
+            self.isPlyAligned = true
+            AppLogger.shared.info(
+                "3DGS",
+                String(
+                    format: "Ready (%d Gaussians from '%@'): PLY-aligned fovY=%.1f° camH=%.2fm walkable=%d cells floorInliers=%d",
+                    payload.count, url.lastPathComponent, fovYDeg, geom.camPos.y, geom.walkableCells, geom.floorInliers
+                )
+            )
+            onGeometryAligned?(
+                geom,
+                fovYDeg,
+                payload.alignedDepthMeters,
+                payload.alignedDepthSize.width,
+                payload.alignedDepthSize.height
+            )
+        } else {
+            self.isPlyAligned = false
+            AppLogger.shared.info("3DGS", "Ready: \(payload.count) Gaussians from '\(url.lastPathComponent)'")
+        }
     }
 
     func parallaxCameraPose(baseConfig cfg: PictureWorldSceneConfig) -> (eye: SIMD3<Float>, target: SIMD3<Float>, up: SIMD3<Float>) {
@@ -189,17 +320,16 @@ final class GaussianRoomRenderer {
         return (eye, target, up)
     }
 
-    /// Proper rigid + focal-alignment transform mapping OpenCV camera coordinates
-    /// (`+X right, +Y down, +Z forward`, origin at base camera) into AlicePet Picture-World space.
-    /// Aligns `ml-sharp`'s intrinsic focal length cleanly with `scene.json`'s `fovYDegrees` so the
-    /// 3DGS floor plane matches Alice's grounded shoes without scale offset.
+    /// Maps OpenCV camera coordinates (`+X right, +Y down, +Z forward`) into AlicePet Picture-World space.
+    /// When the room camera was fitted directly from the `.ply` point cloud (`isPlyAligned == true`),
+    /// `scale == 1.0` gives millimeter-exact floor grounding with zero distortion.
     func worldFromOpenCVMatrix(baseConfig cfg: PictureWorldSceneConfig) -> matrix_float4x4 {
         let baseEye = cfg.camPos
         let fwd = simd_normalize(cfg.camTarget - baseEye)
         let right = simd_normalize(simd_cross(fwd, cfg.camUp))
         let up = simd_normalize(simd_cross(right, fwd))
         var scale: Float = 1.0
-        if let plyFovY = plyVerticalFovRad, plyFovY > 0.1 {
+        if !isPlyAligned, let plyFovY = plyVerticalFovRad, plyFovY > 0.1 {
             let sceneTan = tan((cfg.fovYDegrees * .pi / 180.0) * 0.5)
             let plyTan = tan(plyFovY * 0.5)
             scale = min(max(sceneTan / max(plyTan, 1e-4), 0.75), 1.35)
@@ -212,340 +342,155 @@ final class GaussianRoomRenderer {
         return m
     }
 
-    /// Draws the 3DGS room OVER the already-rendered VRM color + depth buffers (using `.less`
-    /// depth test with depth writes off) so foreground splats smoothly occlude Alice while
-    /// background splats stay behind Alice.
-    func encodeOverlayPass(
+    /// Returns cached 1x non-MSAA `(colorTexture, depthAccumTexture)` for the current parallax view.
+    /// Static frames return immediately with ZERO GPU draw calls and ZERO CPU sorting (60 FPS).
+    func ensureBakedTextures(
         commandBuffer: MTLCommandBuffer,
-        colorTexture: MTLTexture,
-        resolveTexture: MTLTexture?,
-        depthTexture: MTLTexture,
+        targetSize: (width: Int, height: Int),
         projectionMatrix: matrix_float4x4,
         worldViewMatrix: matrix_float4x4,
-        baseConfig: PictureWorldSceneConfig
-    ) {
-        guard isActive, let splatBuffer, let sortedIndexBuffer, splatCount > 0 else { return }
+        baseConfig: PictureWorldSceneConfig,
+        synchronous: Bool = false
+    ) -> (color: MTLTexture, depthAccum: MTLTexture)? {
+        guard isActive, let splatBuffer, indexBuffers.count == 2, splatCount > 0 else { return nil }
 
         let splatView = worldViewMatrix * worldFromOpenCVMatrix(baseConfig: baseConfig)
-        // Row 2 of splatView gives right-handed camera-space Z (more negative = farther).
         let viewZRow = SIMD4<Float>(splatView.columns.0.z, splatView.columns.1.z, splatView.columns.2.z, splatView.columns.3.z)
-        if !hasSortedOnce || simd_length(viewZRow - lastSortedViewZ) > 0.004 {
-            radixSortBackToFront(viewZRow: viewZRow, into: sortedIndexBuffer)
-            lastSortedViewZ = viewZRow
-            hasSortedOnce = true
+
+        if !hasSortedOnce || synchronous {
+            if !hasSortedOnce || simd_length(viewZRow - lastSortedViewZ) > 0.004 {
+                sortWorker.sortBackToFront(positions: positionsCPU, viewZRow: viewZRow, into: indexBuffers[activeIndexSlot])
+                lastSortedViewZ = viewZRow
+                hasSortedOnce = true
+                sortGeneration &+= 1
+            }
+        } else if simd_length(viewZRow - lastSortedViewZ) > 0.004 {
+            scheduleAsyncSort(viewZRow: viewZRow)
         }
+
+        let now = CACurrentMediaTime()
+        let isDragging = !synchronous && (now - lastParallaxChangeTime < 0.18)
+        let maxBakeDim = isDragging ? 960 : 1440
+        let maxTarget = max(targetSize.width, targetSize.height)
+        let downscale = maxTarget > maxBakeDim ? (Float(maxBakeDim) / Float(maxTarget)) : 1.0
+        let bakeW = max(160, Int((Float(targetSize.width) * downscale).rounded()))
+        let bakeH = max(120, Int((Float(targetSize.height) * downscale).rounded()))
+
+        let sizeMatches = cacheColorTex?.width == bakeW && cacheColorTex?.height == bakeH
+        let viewMatches = matricesNearlyEqual(splatView, lastBakedView) && matricesNearlyEqual(projectionMatrix, lastBakedProj)
+        let sortMatches = (sortGeneration == lastBakedSortGen)
+        let resMatches = (!isDragging && lastBakedWasFullRes) || isDragging
+
+        if sizeMatches && viewMatches && sortMatches && resMatches,
+           let cTex = cacheColorTex, let dTex = cacheDepthTex {
+            return (cTex, dTex)
+        }
+
+        guard let (cTex, dTex) = ensureCacheTextures(width: bakeW, height: bakeH) else { return nil }
 
         let rpd = MTLRenderPassDescriptor()
-        rpd.colorAttachments[0].texture = colorTexture
-        rpd.colorAttachments[0].loadAction = .load
-        if let resolveTexture {
-            rpd.colorAttachments[0].resolveTexture = resolveTexture
-            rpd.colorAttachments[0].storeAction = .multisampleResolve
-        } else {
-            rpd.colorAttachments[0].storeAction = .store
-        }
-        rpd.depthAttachment.texture = depthTexture
-        rpd.depthAttachment.loadAction = .load
-        rpd.depthAttachment.storeAction = .dontCare
+        rpd.colorAttachments[0].texture = cTex
+        rpd.colorAttachments[0].loadAction = .clear
+        rpd.colorAttachments[0].storeAction = .store
+        rpd.colorAttachments[0].clearColor = MTLClearColor(red: 0, green: 0, blue: 0, alpha: 0)
 
-        guard let encoder = commandBuffer.makeRenderCommandEncoder(descriptor: rpd) else { return }
-        let w = Float(colorTexture.width)
-        let h = Float(colorTexture.height)
+        rpd.colorAttachments[1].texture = dTex
+        rpd.colorAttachments[1].loadAction = .clear
+        rpd.colorAttachments[1].storeAction = .store
+        rpd.colorAttachments[1].clearColor = MTLClearColor(red: 0, green: 0, blue: 0, alpha: 0)
+
+        guard let encoder = commandBuffer.makeRenderCommandEncoder(descriptor: rpd) else { return nil }
+        let w = Float(bakeW)
+        let h = Float(bakeH)
         var uniforms = Uniforms(
             view: splatView,
             projection: projectionMatrix,
             screenSize: SIMD2<Float>(w, h),
-            focal: SIMD2<Float>(w * projectionMatrix.columns.0.x * 0.5, h * projectionMatrix.columns.1.y * 0.5)
+            focal: SIMD2<Float>(w * projectionMatrix.columns.0.x * 0.5, h * projectionMatrix.columns.1.y * 0.5),
+            clipParams: SIMD2<Float>(baseConfig.nearZ, baseConfig.farZ)
         )
 
-        encoder.setRenderPipelineState(colorTexture.sampleCount > 1 ? pipelineMSAA : pipelineSingle)
-        encoder.setDepthStencilState(depthTestState)
+        encoder.setRenderPipelineState(pipelineMRT)
         encoder.setVertexBuffer(splatBuffer, offset: 0, index: 0)
-        encoder.setVertexBuffer(sortedIndexBuffer, offset: 0, index: 1)
+        encoder.setVertexBuffer(indexBuffers[activeIndexSlot], offset: 0, index: 1)
         encoder.setVertexBytes(&uniforms, length: MemoryLayout<Uniforms>.stride, index: 2)
         encoder.drawPrimitives(type: .triangleStrip, vertexStart: 0, vertexCount: 4, instanceCount: splatCount)
         encoder.endEncoding()
+
+        lastBakedView = splatView
+        lastBakedProj = projectionMatrix
+        lastBakedSortGen = sortGeneration
+        lastBakedWasFullRes = !isDragging
+        return (cTex, dTex)
     }
 
-    // MARK: - Fast 2-Pass 16-Bit Radix Sort (~12ms for 1.18M splats on M1)
+    // MARK: - Async Background Radix Sort & Cache Allocation
 
-    private func radixSortBackToFront(viewZRow: SIMD4<Float>, into outBuffer: MTLBuffer) {
-        let n = positionsCPU.count
-        guard n > 0 else { return }
+    private struct UncheckedBufferBox: @unchecked Sendable {
+        let buffer: MTLBuffer
+    }
 
-        // Map camera-space forward distance d = -zCam into 16-bit keys (back-to-front => largest d first => key = 65535 - q)
-        var keys = [UInt16](repeating: 0, count: n)
-        var tmpIdx = [UInt32](repeating: 0, count: n)
-        var tmpKeys = [UInt16](repeating: 0, count: n)
-        var countsLo = [Int](repeating: 0, count: 256)
-        var countsHi = [Int](repeating: 0, count: 256)
+    private func scheduleAsyncSort(viewZRow: SIMD4<Float>) {
+        if isSortInFlight {
+            pendingSortViewZ = viewZRow
+            return
+        }
+        guard indexBuffers.count == 2 else { return }
+        let inactiveSlot = 1 - activeIndexSlot
+        let targetBox = UncheckedBufferBox(buffer: indexBuffers[inactiveSlot])
+        let positions = self.positionsCPU
+        let gen = self.loadGeneration
+        let worker = self.sortWorker
+        isSortInFlight = true
+        lastSortedViewZ = viewZRow
 
-        let vx = viewZRow.x, vy = viewZRow.y, vz = viewZRow.z, vw = viewZRow.w
-        // Log-like reciprocal depth mapping gives high precision both up close (0.2m..5m) and far (5m..100m).
-        positionsCPU.withUnsafeBufferPointer { posPtr in
-            keys.withUnsafeMutableBufferPointer { keyPtr in
-                for i in 0..<n {
-                    let p = posPtr[i]
-                    let dist = -(vx * p.x + vy * p.y + vz * p.z + vw)
-                    let k: UInt16
-                    if dist <= 0.05 {
-                        k = 65535
-                    } else {
-                        // Nearer -> larger `1/(dist+0.5)` -> larger key (drawn later, on top)
-                        let norm = min(max(1.0 / (dist * 0.25 + 0.25), 0.0), 1.0)
-                        k = UInt16(norm * 65534.0)
+        sortQueue.async { [weak self] in
+            worker.sortBackToFront(positions: positions, viewZRow: viewZRow, into: targetBox.buffer)
+            DispatchQueue.main.async {
+                guard let self, self.loadGeneration == gen else { return }
+                self.activeIndexSlot = inactiveSlot
+                self.sortGeneration &+= 1
+                self.isSortInFlight = false
+                if let next = self.pendingSortViewZ {
+                    self.pendingSortViewZ = nil
+                    if simd_length(next - self.lastSortedViewZ) > 0.004 {
+                        self.scheduleAsyncSort(viewZRow: next)
                     }
-                    keyPtr[i] = k
-                    countsLo[Int(k & 0xFF)] += 1
-                    countsHi[Int(k >> 8)] += 1
                 }
             }
         }
-
-        var offLo = [Int](repeating: 0, count: 256)
-        var offHi = [Int](repeating: 0, count: 256)
-        var sumLo = 0, sumHi = 0
-        for b in 0..<256 {
-            offLo[b] = sumLo; sumLo += countsLo[b]
-            offHi[b] = sumHi; sumHi += countsHi[b]
-        }
-
-        // Pass 1 (low byte)
-        for i in 0..<n {
-            let k = keys[i]
-            let bucket = Int(k & 0xFF)
-            let dst = offLo[bucket]
-            offLo[bucket] = dst + 1
-            tmpIdx[dst] = UInt32(i)
-            tmpKeys[dst] = k
-        }
-
-        // Pass 2 (high byte) directly into Metal shared buffer
-        let dstPtr = outBuffer.contents().assumingMemoryBound(to: UInt32.self)
-        for i in 0..<n {
-            let k = tmpKeys[i]
-            let bucket = Int(k >> 8)
-            let dst = offHi[bucket]
-            offHi[bucket] = dst + 1
-            dstPtr[dst] = tmpIdx[i]
-        }
     }
 
-    // MARK: - SplatIO Loader
-
-    nonisolated private static func loadSplatsToMetal(
-        url: URL,
-        device: MTLDevice
-    ) async throws -> LoadedPayload {
-        let (isLinearRGB, plyFovY) = inspectSharpPLYMetadata(url: url)
-        let reader = try AutodetectSceneReader(url)
-        var points: [SplatPoint] = []
-        points.reserveCapacity(1_200_000)
-        for try await batch in try await reader.read() {
-            points.append(contentsOf: batch)
+    private func ensureCacheTextures(width: Int, height: Int) -> (MTLTexture, MTLTexture)? {
+        if let c = cacheColorTex, let d = cacheDepthTex, c.width == width, c.height == height {
+            return (c, d)
         }
-        guard !points.isEmpty else {
-            throw NSError(domain: "AlicePet.3DGS", code: 3, userInfo: [NSLocalizedDescriptionKey: "No Gaussians in \(url.lastPathComponent)"])
-        }
-
-        var gpuSplats = [GPUSplat]()
-        var positions = [SIMD3<Float>]()
-        gpuSplats.reserveCapacity(points.count)
-        positions.reserveCapacity(points.count)
-
-        for pt in points {
-            let pos = pt.position
-            let rawRGB = pt.color.asSRGBFloat
-            let rgb: SIMD3<Float> = isLinearRGB
-                ? SIMD3<Float>(linearToSRGB(rawRGB.x), linearToSRGB(rawRGB.y), linearToSRGB(rawRGB.z))
-                : rawRGB
-            let op = pt.opacity.asLinearFloat
-            let sc = pt.scale.asLinearFloat
-            let R = simd_float3x3(pt.rotation.normalized)
-            let RS = simd_float3x3(columns: (R.columns.0 * sc.x, R.columns.1 * sc.y, R.columns.2 * sc.z))
-            let C = RS * RS.transpose
-
-            gpuSplats.append(GPUSplat(
-                posOpacity: SIMD4<Float>(pos.x, pos.y, pos.z, op),
-                colorPad: SIMD4<Float>(min(max(rgb.x, 0), 1), min(max(rgb.y, 0), 1), min(max(rgb.z, 0), 1), 0),
-                covA: SIMD4<Float>(C[0][0], C[0][1], C[0][2], C[1][1]),
-                covB: SIMD4<Float>(C[1][2], C[2][2], 0, 0)
-            ))
-            positions.append(pos)
-        }
-
-        let count = gpuSplats.count
-        guard let splatBuf = device.makeBuffer(bytes: gpuSplats, length: count * MemoryLayout<GPUSplat>.stride, options: .storageModeShared),
-              let idxBuf = device.makeBuffer(length: count * MemoryLayout<UInt32>.stride, options: .storageModeShared) else {
-            throw NSError(domain: "AlicePet.3DGS", code: 4, userInfo: [NSLocalizedDescriptionKey: "Failed to allocate Metal 3DGS buffers"])
-        }
-        return LoadedPayload(
-            splatBuffer: splatBuf,
-            indexBuffer: idxBuf,
-            positions: positions,
-            count: count,
-            plyVerticalFovRad: plyFovY
+        let cDesc = MTLTextureDescriptor.texture2DDescriptor(
+            pixelFormat: .bgra8Unorm, width: width, height: height, mipmapped: false
         )
+        cDesc.usage = [.renderTarget, .shaderRead]
+        cDesc.storageMode = .private
+
+        let dDesc = MTLTextureDescriptor.texture2DDescriptor(
+            pixelFormat: .rgba16Float, width: width, height: height, mipmapped: false
+        )
+        dDesc.usage = [.renderTarget, .shaderRead]
+        dDesc.storageMode = .private
+
+        guard let cTex = device.makeTexture(descriptor: cDesc),
+              let dTex = device.makeTexture(descriptor: dDesc) else {
+            return nil
+        }
+        cacheColorTex = cTex
+        cacheDepthTex = dTex
+        return (cTex, dTex)
     }
 
-    nonisolated private static func inspectSharpPLYMetadata(url: URL) -> (isLinearRGB: Bool, verticalFovRad: Float?) {
-        guard url.pathExtension.lowercased() == "ply",
-              let data = try? Data(contentsOf: url, options: .mappedIfSafe),
-              let endRange = data.range(of: Data("end_header\n".utf8)),
-              let header = String(data: data[..<endRange.lowerBound], encoding: .ascii) else {
-            return (false, nil)
-        }
-        let isSharp = header.contains("element color_space") && header.contains("element intrinsic")
-        guard isSharp else { return (false, nil) }
-
-        // Parse ml-sharp's trailing metadata elements after vertex + extrinsic(16f) -> intrinsic(9f) + image_size(2u)
-        var vertexCount = 0
-        for line in header.split(separator: "\n") where line.hasPrefix("element vertex ") {
-            vertexCount = Int(line.split(separator: " ").last ?? "0") ?? 0
-        }
-        let intrinsicOffset = endRange.upperBound + vertexCount * 14 * 4 + 16 * 4
-        let imageSizeOffset = intrinsicOffset + 9 * 4
-        guard imageSizeOffset + 8 <= data.count else { return (true, nil) }
-
-        let fy: Float = data.withUnsafeBytes { raw in
-            raw.loadUnaligned(fromByteOffset: intrinsicOffset + 4 * 4, as: Float.self)
-        }
-        let imgH: UInt32 = data.withUnsafeBytes { raw in
-            raw.loadUnaligned(fromByteOffset: imageSizeOffset + 4, as: UInt32.self)
-        }
-        guard fy > 10.0, imgH > 10 else { return (true, nil) }
-        let fovYRad = 2.0 * atan((Float(imgH) * 0.5) / fy)
-        return (true, fovYRad)
+    private func matricesNearlyEqual(_ a: matrix_float4x4, _ b: matrix_float4x4) -> Bool {
+        let eps: Float = 1e-5
+        return simd_length_squared(a.columns.0 - b.columns.0) < eps
+            && simd_length_squared(a.columns.1 - b.columns.1) < eps
+            && simd_length_squared(a.columns.2 - b.columns.2) < eps
+            && simd_length_squared(a.columns.3 - b.columns.3) < eps
     }
-
-    nonisolated private static func linearToSRGB(_ v: Float) -> Float {
-        let c = min(max(v, 0), 1)
-        return c <= 0.0031308 ? (12.92 * c) : (1.055 * pow(c, 1.0 / 2.4) - 0.055)
-    }
-
-    // MARK: - Runtime Metal EWA Gaussian Splatting Shaders
-
-    private static let metalSource = """
-    #include <metal_stdlib>
-    using namespace metal;
-
-    struct GPUSplat {
-        float4 posOpacity;
-        float4 colorPad;
-        float4 covA;
-        float4 covB;
-    };
-
-    struct GSUniforms {
-        float4x4 view;
-        float4x4 projection;
-        float2 screenSize;
-        float2 focal;
-    };
-
-    struct GSVSOut {
-        float4 position [[position]];
-        float2 offsetPx;
-        float3 conic;
-        half4 colorAlpha;
-    };
-
-    vertex GSVSOut gs_splat_vs(
-        uint vid [[vertex_id]],
-        uint iid [[instance_id]],
-        constant GPUSplat* splats [[buffer(0)]],
-        constant uint* sortedIdx [[buffer(1)]],
-        constant GSUniforms& u [[buffer(2)]]
-    ) {
-        GSVSOut out;
-        uint idx = sortedIdx[iid];
-        GPUSplat s = splats[idx];
-        float4 pCam = u.view * float4(s.posOpacity.xyz, 1.0);
-        // Right-handed camera space: visible points have pCam.z < -0.15
-        if (pCam.z >= -0.15) {
-            out.position = float4(2.0, 2.0, 2.0, 1.0);
-            out.colorAlpha = half4(0);
-            out.offsetPx = float2(0);
-            out.conic = float3(1, 0, 1);
-            return out;
-        }
-
-        float4 clip = u.projection * pCam;
-        if (clip.w <= 1e-4) {
-            out.position = float4(2.0, 2.0, 2.0, 1.0);
-            out.colorAlpha = half4(0);
-            out.offsetPx = float2(0);
-            out.conic = float3(1, 0, 1);
-            return out;
-        }
-        float3 ndc = clip.xyz / clip.w;
-        // Clamp distant outdoor splats (e.g. >50m trees/sky seen through glass windows) to 0.9999
-        // instead of clipping them away to black.
-        if (ndc.z < 0.0 || abs(ndc.x) > 1.4 || abs(ndc.y) > 1.4) {
-            out.position = float4(2.0, 2.0, 2.0, 1.0);
-            out.colorAlpha = half4(0);
-            out.offsetPx = float2(0);
-            out.conic = float3(1, 0, 1);
-            return out;
-        }
-        float clampedDepth = min(ndc.z, 0.9999);
-
-        float3x3 W = float3x3(u.view[0].xyz, u.view[1].xyz, u.view[2].xyz);
-        float3x3 Sigma3D = float3x3(
-            float3(s.covA.x, s.covA.y, s.covA.z),
-            float3(s.covA.y, s.covA.w, s.covB.x),
-            float3(s.covA.z, s.covB.x, s.covB.y)
-        );
-        float3x3 SigmaCam = W * Sigma3D * transpose(W);
-
-        // Right-handed perspective Jacobian: x_px = fx * (x / -z), y_px = -fy * (y / -z)
-        float dist = -pCam.z;
-        float invD = 1.0 / dist;
-        float invD2 = invD * invD;
-        float tx = clamp(pCam.x * invD, -1.5, 1.5) * dist;
-        float ty = clamp(pCam.y * invD, -1.5, 1.5) * dist;
-
-        float3 j0 = float3(u.focal.x * invD, 0.0, u.focal.x * tx * invD2);
-        float3 j1 = float3(0.0, -u.focal.y * invD, -u.focal.y * ty * invD2);
-        float3 t0 = SigmaCam * j0;
-        float3 t1 = SigmaCam * j1;
-
-        float a = dot(j0, t0) + 0.3;
-        float b = dot(j0, t1);
-        float c = dot(j1, t1) + 0.3;
-        float det = a * c - b * b;
-        if (det <= 1e-6) {
-            out.position = float4(2.0, 2.0, 2.0, 1.0);
-            out.colorAlpha = half4(0);
-            out.offsetPx = float2(0);
-            out.conic = float3(1, 0, 1);
-            return out;
-        }
-
-        float invDet = 1.0 / det;
-        float3 conic = float3(c * invDet, -b * invDet, a * invDet);
-        float mid = 0.5 * (a + c);
-        float disc = sqrt(max(0.1, mid * mid - det));
-        float radius = min(ceil(3.0 * sqrt(mid + disc)), 160.0);
-
-        float2 corners[4] = { float2(-1, -1), float2(1, -1), float2(-1, 1), float2(1, 1) };
-        float2 offsetPx = corners[vid] * radius;
-        float2 ndcOffset = float2(offsetPx.x * 2.0 / u.screenSize.x, -offsetPx.y * 2.0 / u.screenSize.y);
-
-        out.position = float4(ndc.xy + ndcOffset, clampedDepth, 1.0);
-        out.offsetPx = offsetPx;
-        out.conic = conic;
-        out.colorAlpha = half4(half3(s.colorPad.rgb), half(s.posOpacity.w));
-        return out;
-    }
-
-    fragment half4 gs_splat_fs(GSVSOut in [[stage_in]]) {
-        float2 d = in.offsetPx;
-        float power = -0.5 * (in.conic.x * d.x * d.x + 2.0 * in.conic.y * d.x * d.y + in.conic.z * d.y * d.y);
-        if (power > 0.0 || power < -9.0) discard_fragment();
-        half alpha = min(half(0.99), in.colorAlpha.a * half(exp(power)));
-        if (alpha < half(1.0 / 255.0)) discard_fragment();
-        return half4(in.colorAlpha.rgb * alpha, alpha);
-    }
-    """
 }

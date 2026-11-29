@@ -97,8 +97,8 @@ extension AppDelegate {
         sceneMenu.addItem(openSceneItem)
 
         if controller.isPictureWorldActive {
-            let gs = controller.pictureWorldRenderer.gaussianRenderer
-            if gs.hasLoadedSplats || gs.isLoading {
+            if let gs = controller.pictureWorldRenderer.gaussianRendererIfLoaded,
+               gs.hasLoadedSplats || gs.isLoading {
                 sceneMenu.addItem(.separator())
                 let gsTitle = gs.isLoading
                     ? "正在加载 3D 高斯场景 (MetalSplatter)…"

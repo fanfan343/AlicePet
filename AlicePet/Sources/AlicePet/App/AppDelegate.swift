@@ -148,8 +148,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         mtkView.onOrbitDrag = { [weak self] dx, dy in
             guard let self else { return }
             if self.controller.isPictureWorldActive {
-                if self.controller.pictureWorldRenderer.hasActiveGaussianSplat {
-                    self.controller.pictureWorldRenderer.gaussianRenderer.nudgeParallax(deltaX: dx, deltaY: dy)
+                if let gs = self.controller.pictureWorldRenderer.gaussianRendererIfLoaded, gs.isActive {
+                    gs.nudgeParallax(deltaX: dx, deltaY: dy)
                 }
             } else {
                 self.controller.camera.orbit(deltaX: dx, deltaY: dy)
@@ -198,7 +198,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             self?.syncWindowForPictureWorld()
             self?.refreshMenus()
         }
-        controller.pictureWorldRenderer.gaussianRenderer.onStateChanged = { [weak self] in
+        controller.pictureWorldRenderer.onGaussianStateChanged = { [weak self] in
             self?.refreshMenus()
         }
         controller.onVMCStatusChanged = { [weak self] in
