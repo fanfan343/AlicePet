@@ -13,14 +13,16 @@ let package = Package(
         )
     ],
     dependencies: [
-        .package(url: "https://github.com/arkavo-org/VRMMetalKit", from: "1.3.0")
+        .package(url: "https://github.com/arkavo-org/VRMMetalKit", from: "1.3.0"),
+        .package(url: "https://github.com/scier/MetalSplatter", from: "1.0.0"),
     ],
     targets: [
         .executableTarget(
             name: "AlicePet",
             dependencies: [
                 .product(name: "VRMMetalKit", package: "VRMMetalKit"),
-                .product(name: "GLTFMetalKit", package: "VRMMetalKit")
+                .product(name: "GLTFMetalKit", package: "VRMMetalKit"),
+                .product(name: "SplatIO", package: "MetalSplatter"),
             ],
             linkerSettings: [
                 .unsafeFlags([

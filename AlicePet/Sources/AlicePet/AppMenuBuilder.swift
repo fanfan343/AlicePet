@@ -97,6 +97,21 @@ extension AppDelegate {
         sceneMenu.addItem(openSceneItem)
 
         if controller.isPictureWorldActive {
+            let gs = controller.pictureWorldRenderer.gaussianRenderer
+            if gs.hasLoadedSplats || gs.isLoading {
+                sceneMenu.addItem(.separator())
+                let gsTitle = gs.isLoading
+                    ? "正在加载 3D 高斯场景 (MetalSplatter)…"
+                    : "3D 高斯立体视差渲染 (\(gs.splatCount / 1000)k 高斯 · 右键微拖)"
+                let gsItem = makeToggleItem(gsTitle, action: #selector(toggleGaussianParallaxMode), isOn: gs.isEnabled && gs.hasLoadedSplats)
+                gsItem.isEnabled = !gs.isLoading
+                sceneMenu.addItem(gsItem)
+            } else if !controller.pictureWorldRenderer.isEmptyTransparentMode {
+                sceneMenu.addItem(.separator())
+                let attachGS = NSMenuItem(title: "为当前房间加载 3D 高斯 (.ply / .spz)…", action: #selector(attachGaussianSplatToScene), keyEquivalent: "")
+                attachGS.target = self
+                sceneMenu.addItem(attachGS)
+            }
             if let anchors = controller.pictureWorldRenderer.config?.anchors, !anchors.isEmpty {
                 sceneMenu.addItem(.separator())
                 for anchor in anchors where anchor.kind == "seat" {

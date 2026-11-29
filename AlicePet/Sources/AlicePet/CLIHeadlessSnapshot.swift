@@ -165,6 +165,19 @@ private func applyPictureWorldCLIOptions(
         controller.loadEmptyTransparentPictureWorld()
     } else {
         try controller.loadPictureWorld(from: URL(fileURLWithPath: sceneDir))
+        let sceneURL = URL(fileURLWithPath: sceneDir)
+        let splatCandidates = ["bg.spz", "bg.ply", "scene.spz", "scene.ply"]
+        if let splatName = splatCandidates.first(where: { FileManager.default.fileExists(atPath: sceneURL.appendingPathComponent($0).path) }) {
+            let splatURL = sceneURL.appendingPathComponent(splatName)
+            try await controller.pictureWorldRenderer.gaussianRenderer.loadAndWait(from: splatURL)
+        }
+    }
+    if let pRaw = parseCLIArg("--pw-parallax") {
+        let parts = pRaw.split(separator: ",").compactMap { Float($0.trimmingCharacters(in: .whitespaces)) }
+        if parts.count >= 2 {
+            let z = parts.count >= 3 ? parts[2] : 0
+            controller.pictureWorldRenderer.gaussianRenderer.parallaxOffset = SIMD3<Float>(parts[0], parts[1], z)
+        }
     }
     if let posRaw = parseCLIArg("--avatar-pos") {
         let parts = posRaw.split(separator: ",").compactMap { Float($0.trimmingCharacters(in: .whitespaces)) }

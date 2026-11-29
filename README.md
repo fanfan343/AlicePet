@@ -69,6 +69,7 @@
 | **实时文本动作生成** | **NVIDIA ARDY** / [Llama-3-ARDY-Mini-Core40-Browser](https://huggingface.co/intsuc/Llama-3-ARDY-Mini-Core40-Browser) | 20fps 自回归流式文本生成全身动作（Core40 ONNX + `all-MiniLM-L6-v2` 蒸馏编码器），经 VMC 实时驱动身体与房间行走 |
 | **单图度量深度估计** | [Microsoft MoGe-2](https://github.com/microsoft/MoGe) & [utils3d](https://github.com/EasternJournalist/utils3d) | 将任意 2D 插画/照片转化为真实度量深度与法线，用于画中世界硬件遮挡、地面拟合与 3D 锚点反投影（MIT 协议默认后端） |
 | **高锐度单图/流式深度** | [Apple Depth Pro 2](https://github.com/apple-aiml-research/ml-depth-pro-2)（[CoreML](https://huggingface.co/apple/DepthPro2-coreml)） | 可选高精度/高锐度单图度量深度后端与原生 Swift Core ML（`.mlpackage`）零 Python 建房方案（权重为 Apple 非商业科研协议，按需自行下载） |
+| **单图 3D 高斯立体视差** | [Apple SHARP](https://github.com/apple/ml-sharp) & [MetalSplatter](https://github.com/scier/MetalSplatter) | 可选单图 3DGS（`.ply`/`.spz`）立体视差房间模式：Swift/Metal 原生高斯渲染 + `highQualityDepth` 与 VRM 深度互遮挡 |
 | **情绪驱动口型表情** | [NVIDIA Audio2Face-3D](https://github.com/NVIDIA/Audio2Face-3D-SDK)（[Claire v2.3.1](https://huggingface.co/nvidia/Audio2Face-3D-v2.3.1-Claire)） | 10 维显式情绪 + 52 通道 ARKit 实时音频面部驱动（ONNX） |
 | **轻量音频表情驱动** | [LAM_Audio2Expression](https://github.com/aigc3d/LAM_Audio2Expression)（[lam-int8 ONNX](https://huggingface.co/enconvo/avatar-lipsync-1-onnx)） | 极速 CPU 音频驱动 52 ARKit 口型与说话点头微动 |
 | **本地摄像头捕捉** | [Google MediaPipe Tasks](https://github.com/google-ai-edge/mediapipe) | 轻量本地单摄像头 52 ARKit 表情 + 上半身 + 十指捕捉 |

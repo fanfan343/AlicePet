@@ -45,9 +45,11 @@ scenes/**/depth.bin
 scenes/**/*.jpg
 scenes/**/*.jpeg
 
-# VRM / glTF model assets (large binaries & third-party licensed assets)
+# VRM / glTF / 3DGS model assets (large binaries & third-party licensed assets)
 *.vrm
 *.glb
+*.ply
+*.spz
 AlicePhil(VRM) 1.01/
 降采样模型/
 

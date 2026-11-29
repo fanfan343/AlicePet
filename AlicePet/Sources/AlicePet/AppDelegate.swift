@@ -146,8 +146,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         mtkView.delegate = controller
 
         mtkView.onOrbitDrag = { [weak self] dx, dy in
-            guard let self, !self.controller.isPictureWorldActive else { return }
-            self.controller.camera.orbit(deltaX: dx, deltaY: dy)
+            guard let self else { return }
+            if self.controller.isPictureWorldActive {
+                if self.controller.pictureWorldRenderer.hasActiveGaussianSplat {
+                    self.controller.pictureWorldRenderer.gaussianRenderer.nudgeParallax(deltaX: dx, deltaY: dy)
+                }
+            } else {
+                self.controller.camera.orbit(deltaX: dx, deltaY: dy)
+            }
         }
         mtkView.onPanDrag = { [weak self] dx, dy in
             guard let self else { return }
@@ -190,6 +196,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private func bindControllerCallbacks() {
         controller.onPictureWorldChanged = { [weak self] in
             self?.syncWindowForPictureWorld()
+            self?.refreshMenus()
+        }
+        controller.pictureWorldRenderer.gaussianRenderer.onStateChanged = { [weak self] in
             self?.refreshMenus()
         }
         controller.onVMCStatusChanged = { [weak self] in

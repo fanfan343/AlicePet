@@ -233,6 +233,34 @@ extension AppDelegate {
         controller.exitPictureWorld()
     }
 
+    @objc func toggleGaussianParallaxMode() {
+        let gs = controller.pictureWorldRenderer.gaussianRenderer
+        gs.isEnabled.toggle()
+        if !gs.isEnabled {
+            gs.resetParallax()
+        }
+        refreshMenus()
+    }
+
+    @objc func attachGaussianSplatToScene() {
+        let panel = NSOpenPanel()
+        panel.canChooseFiles = true
+        panel.canChooseDirectories = false
+        panel.allowedContentTypes = [
+            UTType(filenameExtension: "ply") ?? .data,
+            UTType(filenameExtension: "spz") ?? .data,
+            .data,
+        ]
+        panel.prompt = "加载 3D 高斯 (.ply / .spz)"
+        if panel.runModal() == .OK, let url = panel.url {
+            controller.pictureWorldRenderer.gaussianRenderer.isEnabled = true
+            controller.pictureWorldRenderer.gaussianRenderer.loadAsync(from: url) { [weak self] in
+                self?.refreshMenus()
+            }
+            refreshMenus()
+        }
+    }
+
     @objc func walkToSceneSeat(_ sender: NSMenuItem) {
         guard let anchorId = sender.representedObject as? String else { return }
         _ = controller.walkToSceneAnchorAndSit(anchorId: anchorId)

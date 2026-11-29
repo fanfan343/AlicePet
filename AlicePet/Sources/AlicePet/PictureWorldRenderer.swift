@@ -34,6 +34,7 @@ final class PictureWorldRenderer {
     private let depthState: MTLDepthStencilState
     private let linearSampler: MTLSamplerState
     private let nearestSampler: MTLSamplerState
+    let gaussianRenderer: GaussianRoomRenderer
 
     private(set) var config: PictureWorldSceneConfig?
     private(set) var sceneFolderURL: URL?
@@ -65,11 +66,18 @@ final class PictureWorldRenderer {
     }
 
     var hasOpaqueBackground: Bool {
-        config != nil && !isEmptyTransparentMode && bgTexture != nil && depthTexture != nil
+        config != nil && !isEmptyTransparentMode && (gaussianRenderer.isActive || (bgTexture != nil && depthTexture != nil))
+    }
+
+    var hasActiveGaussianSplat: Bool {
+        config != nil && !isEmptyTransparentMode && gaussianRenderer.isActive
     }
 
     init(device: MTLDevice, colorFormat: MTLPixelFormat = .bgra8Unorm, depthFormat: MTLPixelFormat = .depth32Float, sampleCount: Int = 4) throws {
         self.device = device
+        self.gaussianRenderer = try GaussianRoomRenderer(
+            device: device, colorFormat: colorFormat, depthFormat: depthFormat, sampleCount: sampleCount
+        )
 
         let library = try device.makeLibrary(source: PictureWorldShaders.metalSource, options: nil)
         guard let vs = library.makeFunction(name: "picture_world_vs"),
@@ -144,6 +152,14 @@ final class PictureWorldRenderer {
         self.lastARDYRootXZ = nil
         self.lastBoundaryContacts = []
         self.lastIsNearBoundary = false
+        self.gaussianRenderer.unload()
+
+        let fm = FileManager.default
+        let splatCandidates = ["bg.spz", "bg.ply", "scene.spz", "scene.ply"]
+        if let splatName = splatCandidates.first(where: { fm.fileExists(atPath: folderURL.appendingPathComponent($0).path) }) {
+            let splatURL = folderURL.appendingPathComponent(splatName)
+            self.gaussianRenderer.loadAsync(from: splatURL)
+        }
 
         AppLogger.shared.info(
             "PictureWorld",
@@ -154,6 +170,7 @@ final class PictureWorldRenderer {
     /// Activates Picture-World Mode 2 without a 2D image background (transparent desktop backdrop)
     /// so the user can observe ARDY free-roaming locomotion & gestures on an empty floor.
     func loadEmptyTransparentRoom() {
+        gaussianRenderer.unload()
         let cfg = PictureWorldSceneConfig.emptyTransparentRoom()
         self.config = cfg
         self.sceneFolderURL = nil
@@ -173,6 +190,7 @@ final class PictureWorldRenderer {
     }
 
     func unloadScene() {
+        gaussianRenderer.unload()
         config = nil
         sceneFolderURL = nil
         isEmptyTransparentMode = false
@@ -210,6 +228,7 @@ final class PictureWorldRenderer {
     func resetCanvasAndAvatarToOrigin() {
         canvasZoom = 1.0
         canvasPanUV = .zero
+        gaussianRenderer.resetParallax()
         if let cfg = config {
             avatarWorldPosition = cfg.spawnPos
             avatarWorldYaw = cfg.avatarSpawnYawRad
@@ -284,7 +303,13 @@ final class PictureWorldRenderer {
         proj.columns.2 = SIMD4<Float>((right + left) / max(right - left, 1e-5), (top + bottom) / max(top - bottom, 1e-5), zs, -1)
         proj.columns.3 = SIMD4<Float>(0, 0, zs * near, 0)
 
-        let view = OrbitCamera.lookAt(eye: cfg.camPos, center: cfg.camTarget, up: cfg.camUp)
+        let view: matrix_float4x4
+        if gaussianRenderer.isActive {
+            let pose = gaussianRenderer.parallaxCameraPose(baseConfig: cfg)
+            view = OrbitCamera.lookAt(eye: pose.eye, center: pose.target, up: pose.up)
+        } else {
+            view = OrbitCamera.lookAt(eye: cfg.camPos, center: cfg.camTarget, up: cfg.camUp)
+        }
         return (view, proj, uvScale, uvOffset, SIMD2<Float>(imgTanHalfX, imgTanHalfY))
     }
 
