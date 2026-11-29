@@ -211,10 +211,7 @@ extension AppDelegate {
 
     func discoverPictureWorldScenes() -> [URL] {
         let fm = FileManager.default
-        let candidates = [
-            Bundle.main.bundleURL.deletingLastPathComponent().appendingPathComponent("scenes", isDirectory: true),
-            URL(fileURLWithPath: "/Users/funnyliu/Downloads/VRM项目/scenes", isDirectory: true),
-        ]
+        let candidates = AppPaths.sceneSearchDirectories()
         var found: [URL] = []
         var seen: Set<String> = []
         for root in candidates {
@@ -291,7 +288,7 @@ extension AppDelegate {
         buildPictureWorldFromImageURL(url, preferCoreML: true)
     }
 
-    /// Builds a new Picture-World room from one photo/illustration (MoGe-2 native depth + fitted
+    /// Builds a new Picture-World room from one photo/illustration (Apple Depth Pro 2 native depth + fitted
     /// ground surface + walkable floor grid) via `services/scene/estimate_scene.py`, then loads it.
     @objc func createPictureWorldFromImage() {
         let panel = NSOpenPanel()
@@ -305,9 +302,9 @@ extension AppDelegate {
     }
 
     func buildPictureWorldFromImageURL(_ url: URL, preferCoreML: Bool) {
-        let projectRoot = URL(fileURLWithPath: "/Users/funnyliu/Downloads/VRM项目")
-        let scenesRoot = projectRoot.appendingPathComponent("scenes", isDirectory: true)
+        let scenesRoot = AppPaths.scenesDirectory()
         let fm = FileManager.default
+        try? fm.createDirectory(at: scenesRoot, withIntermediateDirectories: true)
 
         let base = url.deletingPathExtension().lastPathComponent
             .replacingOccurrences(of: " ", with: "_") + (preferCoreML ? "_coreml" : "")
@@ -359,8 +356,12 @@ extension AppDelegate {
             return
         }
 
-        let python = projectRoot.appendingPathComponent("services/scene/.venv/bin/python")
-        let script = projectRoot.appendingPathComponent("services/scene/estimate_scene.py")
+        guard let sceneServiceDir = AppPaths.serviceDirectory(named: "scene") else {
+            presentSceneBuildFailure("找不到场景分析服务目录 services/scene。")
+            return
+        }
+        let python = sceneServiceDir.appendingPathComponent(".venv/bin/python")
+        let script = sceneServiceDir.appendingPathComponent("estimate_scene.py")
         guard fm.fileExists(atPath: python.path), fm.fileExists(atPath: script.path) else {
             presentSceneBuildFailure("找不到场景分析服务：\(python.path)")
             return

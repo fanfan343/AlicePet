@@ -22,18 +22,11 @@ final class LocalArdyService {
     var onError: ((String) -> Void)?
 
     static func resolveServiceDirectory() -> URL? {
-        let fm = FileManager.default
-        let candidates: [URL] = [
-            Bundle.main.bundleURL.deletingLastPathComponent().appendingPathComponent("services/ardy", isDirectory: true),
-            URL(fileURLWithPath: CommandLine.arguments[0]).deletingLastPathComponent().appendingPathComponent("../../../services/ardy", isDirectory: true).standardizedFileURL,
-            URL(fileURLWithPath: "/Users/funnyliu/Downloads/VRM项目/services/ardy", isDirectory: true),
-        ]
-        for dir in candidates {
-            if fm.fileExists(atPath: dir.appendingPathComponent("ardy_vmc.py").path) {
-                return dir
-            }
+        guard let dir = AppPaths.serviceDirectory(named: "ardy"),
+              FileManager.default.fileExists(atPath: dir.appendingPathComponent("ardy_vmc.py").path) else {
+            return nil
         }
-        return nil
+        return dir
     }
 
     @discardableResult

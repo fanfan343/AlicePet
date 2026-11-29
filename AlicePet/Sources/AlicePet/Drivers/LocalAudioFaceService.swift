@@ -20,18 +20,11 @@ final class LocalAudioFaceService {
     var onError: ((String) -> Void)?
 
     static func resolveServiceDirectory() -> URL? {
-        let fm = FileManager.default
-        let candidates: [URL] = [
-            Bundle.main.bundleURL.deletingLastPathComponent().appendingPathComponent("services/tts", isDirectory: true),
-            URL(fileURLWithPath: CommandLine.arguments[0]).deletingLastPathComponent().appendingPathComponent("../../../services/tts", isDirectory: true).standardizedFileURL,
-            URL(fileURLWithPath: "/Users/funnyliu/Downloads/VRM项目/services/tts", isDirectory: true),
-        ]
-        for dir in candidates {
-            if fm.fileExists(atPath: dir.appendingPathComponent("audio2face_vmc.py").path) {
-                return dir
-            }
+        guard let dir = AppPaths.serviceDirectory(named: "tts"),
+              FileManager.default.fileExists(atPath: dir.appendingPathComponent("audio2face_vmc.py").path) else {
+            return nil
         }
-        return nil
+        return dir
     }
 
     static func defaultSampleAudioURL() -> URL? {

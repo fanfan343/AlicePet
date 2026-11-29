@@ -82,12 +82,12 @@ struct ModelProfile: Codable {
     private static func locateProfileDirectories(near modelURL: URL) -> [URL] {
         var dirs: [URL] = []
         let modelParent = modelURL.deletingLastPathComponent()
-        dirs.append(modelParent.appendingPathComponent("profiles"))
-        dirs.append(modelParent.deletingLastPathComponent().appendingPathComponent("profiles"))
-        dirs.append(Bundle.main.bundleURL.deletingLastPathComponent().appendingPathComponent("profiles"))
-        let cwd = URL(fileURLWithPath: FileManager.default.currentDirectoryPath)
-        dirs.append(cwd.appendingPathComponent("profiles"))
-        dirs.append(cwd.deletingLastPathComponent().appendingPathComponent("profiles"))
+        dirs.append(modelParent.appendingPathComponent("profiles", isDirectory: true))
+        dirs.append(modelParent.deletingLastPathComponent().appendingPathComponent("profiles", isDirectory: true))
+        for root in AppPaths.workspaceCandidates() {
+            dirs.append(root.appendingPathComponent("profiles", isDirectory: true))
+        }
+        dirs.append(AppPaths.applicationSupportRoot.appendingPathComponent("profiles", isDirectory: true))
         return dirs
     }
 }

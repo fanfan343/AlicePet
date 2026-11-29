@@ -29,14 +29,9 @@ enum CoreMLDepthSceneBuilder {
         let totalMs: Double
     }
 
-    static let searchDirectories: [URL] = [
-        FileManager.default.homeDirectoryForCurrentUser
-            .appendingPathComponent("Library/Application Support/AlicePet/coreml_models", isDirectory: true),
-        Bundle.main.bundleURL.deletingLastPathComponent()
-            .appendingPathComponent("services/scene/coreml_models", isDirectory: true),
-        URL(fileURLWithPath: "/Users/funnyliu/Downloads/VRM项目/services/scene/coreml_models", isDirectory: true),
-        URL(fileURLWithPath: "/Users/funnyliu/Downloads/VRM项目/scenes/_test/_compare_dp2/coreml_models", isDirectory: true),
-    ]
+    static var searchDirectories: [URL] {
+        AppPaths.coreMLModelSearchDirectories()
+    }
 
     static func locateModels() -> ModelLocations? {
         let fm = FileManager.default

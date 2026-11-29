@@ -91,22 +91,11 @@ final class LocalMotionService {
     }
 
     static func resolveServiceDirectory() -> URL? {
-        let fm = FileManager.default
-        let candidates: [URL] = [
-            // Relative to AlicePet.app inside repo root
-            Bundle.main.bundleURL.deletingLastPathComponent().appendingPathComponent("services/motion", isDirectory: true),
-            // Relative to SwiftPM debug/release binary
-            URL(fileURLWithPath: CommandLine.arguments[0]).deletingLastPathComponent().appendingPathComponent("../../../services/motion", isDirectory: true).standardizedFileURL,
-            // Repo default path
-            URL(fileURLWithPath: "/Users/funnyliu/Downloads/VRM项目/services/motion", isDirectory: true),
-        ]
-        for dir in candidates {
-            let tracker = dir.appendingPathComponent("tracker.py")
-            if fm.fileExists(atPath: tracker.path) {
-                return dir
-            }
+        guard let dir = AppPaths.serviceDirectory(named: "motion"),
+              FileManager.default.fileExists(atPath: dir.appendingPathComponent("tracker.py").path) else {
+            return nil
         }
-        return nil
+        return dir
     }
 
     @discardableResult

@@ -1,12 +1,7 @@
 import AppKit
 import Foundation
 
-let preferredDefaultModelPaths = [
-    "/Users/funnyliu/Downloads/VRM项目/降采样模型/Alicephil VRM (TexLite).vrm",
-    "/Users/funnyliu/Downloads/VRM项目/降采样模型/Alicephil VRM (LightShapekey) (TexLite).vrm",
-]
-let defaultModelPath = preferredDefaultModelPaths.first(where: { FileManager.default.fileExists(atPath: $0) })
-    ?? preferredDefaultModelPaths[0]
+let defaultModelPath: String = AppPaths.discoverDefaultVRMURL()?.path ?? ""
 
 func parseCLIArg(_ flag: String) -> String? {
     let args = CommandLine.arguments

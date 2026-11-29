@@ -357,7 +357,7 @@ final class LocalControlServer {
         } else if let match = appDelegate?.discoverPictureWorldScenes().first(where: { $0.lastPathComponent == target }) {
             candidateURL = match
         } else {
-            candidateURL = URL(fileURLWithPath: "/Users/funnyliu/Downloads/VRM项目/scenes/\(target)")
+            candidateURL = AppPaths.scenesDirectory().appendingPathComponent(target, isDirectory: true)
         }
         do {
             try controller.loadPictureWorld(from: candidateURL)
