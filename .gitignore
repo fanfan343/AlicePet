@@ -61,6 +61,9 @@ scenes/*/qc_*.png
 # Locally generated test rooms (regenerate with services/scene/estimate_scene.py)
 scenes/_test/
 
+# Local-only archive/design notes
+docs/local_*.md
+
 # Personal daily episodic logs and local secrets
 soul/episodes/*.md
 .env

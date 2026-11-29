@@ -142,13 +142,12 @@ def build_world_camera(
 
 
 def main() -> int:
-    parser = argparse.ArgumentParser(description="Single-image scene depth & walkable grid estimator (MoGe-2 / Depth Pro 2) for AlicePet")
+    parser = argparse.ArgumentParser(description="Single-image scene depth & walkable grid estimator (Apple Depth Pro 2) for AlicePet")
     parser.add_argument("--image", required=True, help="Input 2D room/scene image path")
     parser.add_argument("--out-dir", required=True, help="Output scene directory")
-    parser.add_argument("--backend", default="moge2", choices=("moge2", "depthpro2"),
-                        help="Depth estimation backend (default: moge2)")
-    parser.add_argument("--model", default="",
-                        help="Model ID (moge2 default: Ruicheng/moge-2-vits-normal; depthpro2 default: depthpro2-b)")
+    parser.add_argument("--model", default="depthpro2-b",
+                        choices=("depthpro2-s", "depthpro2-b", "depthpro2-l", "depthpro2-h"),
+                        help="Depth Pro 2 model preset (default: depthpro2-b)")
     parser.add_argument("--name", default="", help="Display name for scene.json")
     parser.add_argument("--depth-max-dim", type=int, default=0,
                         help="Max dimension for stored depth.bin; 0 keeps native resolution.")
@@ -157,8 +156,6 @@ def main() -> int:
     parser.add_argument("--device", default="auto", choices=("auto", "mps", "cpu"))
     parser.add_argument("--grid-cell", type=float, default=scene_geometry.CELL_M,
                         help="Walkable grid cell size in metres (default 0.06)")
-    parser.add_argument("--no-edge-refine", action="store_true",
-                        help="Skip RGB-guided depth edge snapping (useful for inspecting raw backend edges)")
     parser.add_argument("--no-qc", action="store_true", help="Skip the top-down and image QC overlays")
     args = parser.parse_args()
 
@@ -173,14 +170,9 @@ def main() -> int:
     bg_out = out_dir / "bg.png"
     pil_img.save(bg_out)
 
-    if args.backend == "depthpro2":
-        model_id = args.model or "depthpro2-b"
-        est, _ = depth_backends.infer_depthpro2(
-            rgb, model_id=model_id, device_arg=args.device, max_infer_dim=args.max_infer_dim
-        )
-    else:
-        model_id = args.model or "Ruicheng/moge-2-vits-normal"
-        est = depth_backends.infer_moge2(rgb, model_id=model_id, device_arg=args.device)
+    est, _ = depth_backends.infer_depthpro2(
+        rgb, model_id=args.model, device_arg=args.device, max_infer_dim=args.max_infer_dim
+    )
 
     depth_raw = est.depth_raw
     points_cam = est.points_cam
@@ -194,8 +186,6 @@ def main() -> int:
     cam_pos, cam_target, cam_up, R_c2w = build_world_camera(floor_n, spawn_cam)
 
     depth_clean = np.where(valid, np.clip(depth_raw, 0.1, 48.0), 48.0).astype(np.float32)
-    if not args.no_edge_refine:
-        depth_clean = scene_geometry.refine_depth_edges(depth_clean, rgb)
 
     max_dim = args.depth_max_dim if args.depth_max_dim > 0 else max(img_w, img_h)
     scale = min(1.0, max_dim / float(max(img_w, img_h)))
