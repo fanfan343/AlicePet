@@ -75,9 +75,18 @@ extension AppDelegate {
         }
 
         sceneMenu.addItem(.separator())
+        let hasCoreML = CoreMLDepthSceneBuilder.locateModels() != nil
+        let coreMLTitle = sceneBuildInProgress
+            ? "正在生成交互房间…"
+            : (hasCoreML ? "从图片新建房间 (Core ML 原生 · 零 Python)…" : "从图片新建房间 (Core ML · 需放置 .mlpackage)")
+        let coreMLItem = NSMenuItem(title: coreMLTitle, action: #selector(createPictureWorldFromImageCoreML), keyEquivalent: "")
+        coreMLItem.target = self
+        coreMLItem.isEnabled = !sceneBuildInProgress && hasCoreML
+        sceneMenu.addItem(coreMLItem)
+
         let createSceneTitle = sceneBuildInProgress
             ? "正在分析图片，生成交互房间…"
-            : "从任意图片新建交互房间… (深度 + 可走网格)"
+            : "从任意图片新建交互房间… (Python MoGe-2 / 深度)"
         let createSceneItem = NSMenuItem(title: createSceneTitle, action: #selector(createPictureWorldFromImage), keyEquivalent: "")
         createSceneItem.target = self
         createSceneItem.isEnabled = !sceneBuildInProgress

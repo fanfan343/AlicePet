@@ -105,7 +105,25 @@ func runHeadlessSnapshot(modelURL: URL, outputPath: String) -> Never {
             controller.settleSpringBonePhysics(warmupSteps: 16)
         }
 
-        if let sceneDir = parseCLIArg("--scene") {
+        if let coreMLImg = parseCLIArg("--build-scene-coreml") {
+            let imgURL = URL(fileURLWithPath: coreMLImg)
+            let outDir = URL(fileURLWithPath: parseCLIArg("--build-scene-out") ?? "/tmp/alicepet_coreml_scene", isDirectory: true)
+            let fnName = parseCLIArg("--coreml-res") ?? "res_1280x720"
+            let report = try CoreMLDepthSceneBuilder.buildScene(from: imgURL, outDir: outDir, functionName: fnName)
+            print(String(
+                format: "CoreMLSceneBuilt: model=%@ res=%dx%d infer=%.0fms total=%.0fms fovY=%.1f° camH=%.2fm walkable=%.1fm² -> %@",
+                report.modelName, report.depthWidth, report.depthHeight,
+                report.inferMs, report.totalMs, report.fovYDegrees,
+                report.camHeightMeters, report.walkableAreaM2, outDir.path
+            ))
+            if try await applyPictureWorldCLIOptions(
+                controller: controller,
+                sceneDir: outDir.path,
+                outputPath: outputPath
+            ) {
+                return
+            }
+        } else if let sceneDir = parseCLIArg("--scene") {
             if try await applyPictureWorldCLIOptions(
                 controller: controller,
                 sceneDir: sceneDir,

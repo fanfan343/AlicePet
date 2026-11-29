@@ -173,6 +173,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 self.controller.camera.reset()
             }
         }
+        mtkView.onImageFileDropped = { [weak self] url in
+            guard let self, !self.sceneBuildInProgress else { return }
+            let preferCoreML = CoreMLDepthSceneBuilder.locateModels() != nil
+            self.buildPictureWorldFromImageURL(url, preferCoreML: preferCoreML)
+        }
         mtkView.contextMenuProvider = { [weak self] in
             self?.buildMenu() ?? NSMenu()
         }

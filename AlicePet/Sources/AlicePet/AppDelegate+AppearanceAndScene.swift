@@ -251,6 +251,18 @@ extension AppDelegate {
         }
     }
 
+    /// Builds a new Picture-World room natively via Apple Core ML (`DepthPro2-coreml`, zero Python).
+    @objc func createPictureWorldFromImageCoreML() {
+        let panel = NSOpenPanel()
+        panel.canChooseFiles = true
+        panel.canChooseDirectories = false
+        panel.allowsMultipleSelection = false
+        panel.allowedContentTypes = [.image]
+        panel.prompt = "选择房间图片 (Core ML 原生建房)"
+        guard panel.runModal() == .OK, let url = panel.url else { return }
+        buildPictureWorldFromImageURL(url, preferCoreML: true)
+    }
+
     /// Builds a new Picture-World room from one photo/illustration (MoGe-2 native depth + fitted
     /// ground surface + walkable floor grid) via `services/scene/estimate_scene.py`, then loads it.
     @objc func createPictureWorldFromImage() {
@@ -261,20 +273,16 @@ extension AppDelegate {
         panel.allowedContentTypes = [.image]
         panel.prompt = "选择一张房间照片或插画"
         guard panel.runModal() == .OK, let url = panel.url else { return }
+        buildPictureWorldFromImageURL(url, preferCoreML: false)
+    }
 
+    func buildPictureWorldFromImageURL(_ url: URL, preferCoreML: Bool) {
         let projectRoot = URL(fileURLWithPath: "/Users/funnyliu/Downloads/VRM项目")
-        let python = projectRoot.appendingPathComponent("services/scene/.venv/bin/python")
-        let script = projectRoot.appendingPathComponent("services/scene/estimate_scene.py")
         let scenesRoot = projectRoot.appendingPathComponent("scenes", isDirectory: true)
-
         let fm = FileManager.default
-        guard fm.fileExists(atPath: python.path), fm.fileExists(atPath: script.path) else {
-            presentSceneBuildFailure("找不到场景分析服务：\(python.path)")
-            return
-        }
 
         let base = url.deletingPathExtension().lastPathComponent
-            .replacingOccurrences(of: " ", with: "_")
+            .replacingOccurrences(of: " ", with: "_") + (preferCoreML ? "_coreml" : "")
         var slug = base
         var suffix = 2
         while fm.fileExists(atPath: scenesRoot.appendingPathComponent(slug).path) {
@@ -282,6 +290,53 @@ extension AppDelegate {
             suffix += 1
         }
         let outDir = scenesRoot.appendingPathComponent(slug, isDirectory: true)
+
+        if preferCoreML {
+            sceneBuildInProgress = true
+            refreshMenus()
+            AppLogger.shared.info("PictureWorld", "Building room natively via Core ML from '\(url.lastPathComponent)' -> scenes/\(slug)")
+            DispatchQueue.global(qos: .userInitiated).async {
+                do {
+                    let report = try CoreMLDepthSceneBuilder.buildScene(
+                        from: url,
+                        outDir: outDir,
+                        displayName: url.deletingPathExtension().lastPathComponent
+                    )
+                    DispatchQueue.main.async {
+                        self.sceneBuildInProgress = false
+                        self.refreshMenus()
+                        AppLogger.shared.info(
+                            "PictureWorld",
+                            String(
+                                format: "Core ML room built (%@): infer=%.0fms total=%.0fms fovY=%.1f° camH=%.2fm walkable=%.1fm²",
+                                report.modelName, report.inferMs, report.totalMs,
+                                report.fovYDegrees, report.camHeightMeters, report.walkableAreaM2
+                            )
+                        )
+                        do {
+                            try self.controller.loadPictureWorld(from: outDir)
+                            self.syncWindowForPictureWorld()
+                        } catch {
+                            self.presentSceneBuildFailure("房间已生成，但加载失败：\(error)")
+                        }
+                    }
+                } catch {
+                    DispatchQueue.main.async {
+                        self.sceneBuildInProgress = false
+                        self.refreshMenus()
+                        self.presentSceneBuildFailure("Core ML 建房失败：\(error.localizedDescription)")
+                    }
+                }
+            }
+            return
+        }
+
+        let python = projectRoot.appendingPathComponent("services/scene/.venv/bin/python")
+        let script = projectRoot.appendingPathComponent("services/scene/estimate_scene.py")
+        guard fm.fileExists(atPath: python.path), fm.fileExists(atPath: script.path) else {
+            presentSceneBuildFailure("找不到场景分析服务：\(python.path)")
+            return
+        }
 
         sceneBuildInProgress = true
         refreshMenus()

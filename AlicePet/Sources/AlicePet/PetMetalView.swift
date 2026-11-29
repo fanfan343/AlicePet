@@ -1,5 +1,6 @@
 import AppKit
 import MetalKit
+import UniformTypeIdentifiers
 
 @MainActor
 final class PetMetalView: MTKView {
@@ -7,7 +8,37 @@ final class PetMetalView: MTKView {
     var onPanDrag: ((Float, Float) -> Void)?
     var onZoom: ((Float) -> Void)?
     var onDoubleClick: (() -> Void)?
+    var onImageFileDropped: ((URL) -> Void)?
     var contextMenuProvider: (() -> NSMenu)?
+
+    override init(frame frameRect: CGRect, device: MTLDevice?) {
+        super.init(frame: frameRect, device: device)
+        registerForDraggedTypes([.fileURL])
+    }
+
+    required init(coder: NSCoder) {
+        super.init(coder: coder)
+        registerForDraggedTypes([.fileURL])
+    }
+
+    override func draggingEntered(_ sender: NSDraggingInfo) -> NSDragOperation {
+        droppedImageURL(from: sender) != nil ? .copy : []
+    }
+
+    override func performDragOperation(_ sender: NSDraggingInfo) -> Bool {
+        guard let url = droppedImageURL(from: sender) else { return false }
+        onImageFileDropped?(url)
+        return true
+    }
+
+    private func droppedImageURL(from info: NSDraggingInfo) -> URL? {
+        guard let urls = info.draggingPasteboard.readObjects(
+            forClasses: [NSURL.self],
+            options: [.urlReadingFileURLsOnly: true]
+        ) as? [URL] else { return nil }
+        let exts: Set<String> = ["png", "jpg", "jpeg", "webp", "heic", "tiff", "bmp"]
+        return urls.first { exts.contains($0.pathExtension.lowercased()) }
+    }
 
     private enum DragMode {
         case none
