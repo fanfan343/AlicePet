@@ -20,9 +20,9 @@ from pathlib import Path
 
 import cv2
 import numpy as np
-import torch
 from PIL import Image
 
+import depth_backends
 import scene_geometry
 import scene_grid
 import scene_qc
@@ -142,16 +142,23 @@ def build_world_camera(
 
 
 def main() -> int:
-    parser = argparse.ArgumentParser(description="MoGe-2 single-image scene depth & walkable grid estimator for AlicePet")
+    parser = argparse.ArgumentParser(description="Single-image scene depth & walkable grid estimator (MoGe-2 / Depth Pro 2) for AlicePet")
     parser.add_argument("--image", required=True, help="Input 2D room/scene image path")
     parser.add_argument("--out-dir", required=True, help="Output scene directory")
-    parser.add_argument("--model", default="Ruicheng/moge-2-vits-normal", help="MoGe-2 HuggingFace model ID")
+    parser.add_argument("--backend", default="moge2", choices=("moge2", "depthpro2"),
+                        help="Depth estimation backend (default: moge2)")
+    parser.add_argument("--model", default="",
+                        help="Model ID (moge2 default: Ruicheng/moge-2-vits-normal; depthpro2 default: depthpro2-b)")
     parser.add_argument("--name", default="", help="Display name for scene.json")
     parser.add_argument("--depth-max-dim", type=int, default=0,
-                        help="Max dimension for stored depth.bin; 0 keeps MoGe's native resolution.")
+                        help="Max dimension for stored depth.bin; 0 keeps native resolution.")
+    parser.add_argument("--max-infer-dim", type=int, default=1440,
+                        help="Max long-edge for Depth Pro 2 inference (0 = full native; default 1440 speeds up 2K+ images ~4-5x while keeping full-res FOV).")
     parser.add_argument("--device", default="auto", choices=("auto", "mps", "cpu"))
     parser.add_argument("--grid-cell", type=float, default=scene_geometry.CELL_M,
                         help="Walkable grid cell size in metres (default 0.06)")
+    parser.add_argument("--no-edge-refine", action="store_true",
+                        help="Skip RGB-guided depth edge snapping (useful for inspecting raw backend edges)")
     parser.add_argument("--no-qc", action="store_true", help="Skip the top-down and image QC overlays")
     args = parser.parse_args()
 
@@ -166,58 +173,29 @@ def main() -> int:
     bg_out = out_dir / "bg.png"
     pil_img.save(bg_out)
 
-    from moge.model.v2 import MoGeModel
-
-    t0 = time.monotonic()
-    if args.device == "auto":
-        device = torch.device("mps" if torch.backends.mps.is_available() else "cpu")
+    if args.backend == "depthpro2":
+        model_id = args.model or "depthpro2-b"
+        est, _ = depth_backends.infer_depthpro2(
+            rgb, model_id=model_id, device_arg=args.device, max_infer_dim=args.max_infer_dim
+        )
     else:
-        device = torch.device(args.device)
+        model_id = args.model or "Ruicheng/moge-2-vits-normal"
+        est = depth_backends.infer_moge2(rgb, model_id=model_id, device_arg=args.device)
 
-    print(f"[Scene] Loading {args.model} on {device}...", flush=True)
-    model = MoGeModel.from_pretrained(args.model).to(device).eval()
-    load_ms = (time.monotonic() - t0) * 1000.0
+    depth_raw = est.depth_raw
+    points_cam = est.points_cam
+    normals_cam = est.normals_cam
+    valid = est.valid
+    fov_y_deg = est.fov_y_deg
+    load_ms, infer_ms, device = est.load_ms, est.infer_ms, est.device_str
 
-    img_tensor = torch.from_numpy(rgb.astype(np.float32) / 255.0).permute(2, 0, 1).to(device)
-    t1 = time.monotonic()
-    try:
-        with torch.no_grad():
-            output = model.infer(img_tensor, use_fp16=False)
-    except Exception as e:
-        if device.type == "mps":
-            print(f"[Scene] MPS infer fallback to CPU ({e})", flush=True)
-            device = torch.device("cpu")
-            model = model.to(device)
-            img_tensor = img_tensor.to(device)
-            with torch.no_grad():
-                output = model.infer(img_tensor, use_fp16=False)
-        else:
-            raise
-    infer_ms = (time.monotonic() - t1) * 1000.0
-
-    points_cv = output["points"].detach().cpu().numpy().astype(np.float64)
-    depth_raw = output["depth"].detach().cpu().numpy().astype(np.float32)
-    mask = output["mask"].detach().cpu().numpy().astype(bool)
-    intrinsics = output["intrinsics"].detach().cpu().numpy().astype(np.float64)
-    normals_cv = output["normal"].detach().cpu().numpy().astype(np.float64) if "normal" in output else None
-
-    fy = float(intrinsics[1, 1])
-    fov_y_deg = float(np.clip(np.degrees(2.0 * math.atan(0.5 / max(fy, 1e-4))), 20.0, 90.0))
-
-    points_cam = np.stack([points_cv[..., 0], -points_cv[..., 1], -points_cv[..., 2]], axis=-1)
-    normals_cam = None
-    if normals_cv is not None:
-        normals_cam = np.stack([normals_cv[..., 0], -normals_cv[..., 1], -normals_cv[..., 2]], axis=-1)
-        if np.median(normals_cam[mask, 1][normals_cam[mask, 1] != 0]) < -0.5:
-            normals_cam = -normals_cam
-
-    valid = mask & np.isfinite(depth_raw) & (depth_raw > 0.1) & (depth_raw < 49.0)
     floor_n, floor_d, floor_mask = fit_floor_plane_ransac(points_cam, normals_cam, valid)
     spawn_cam = pick_spawn_point(points_cam, floor_mask, floor_n, floor_d)
     cam_pos, cam_target, cam_up, R_c2w = build_world_camera(floor_n, spawn_cam)
 
     depth_clean = np.where(valid, np.clip(depth_raw, 0.1, 48.0), 48.0).astype(np.float32)
-    depth_clean = scene_geometry.refine_depth_edges(depth_clean, rgb)
+    if not args.no_edge_refine:
+        depth_clean = scene_geometry.refine_depth_edges(depth_clean, rgb)
 
     max_dim = args.depth_max_dim if args.depth_max_dim > 0 else max(img_w, img_h)
     scale = min(1.0, max_dim / float(max(img_w, img_h)))

@@ -119,6 +119,16 @@ def build_walkable_grid(cloud: RoomCloud, spawn: np.ndarray | None = None,
                             floor=walkable, obstacle=~walkable,
                             openness=_openness_map(walkable, cell))
 
+    sp = np.zeros(3) if spawn is None else np.asarray(spawn, dtype=np.float64)
+    sx, sz = float(sp[0]), float(sp[2])
+    # Keep the room grid anchored around the indoor spawn so distant outdoor ground seen
+    # through glass windows (e.g. streets >12m away) cannot push the 24m bbox off the room.
+    near_floor = floor_pts[
+        (np.abs(floor_pts[:, 0] - sx) <= 12.0) & (np.abs(floor_pts[:, 2] - sz) <= 12.0)
+    ]
+    if len(near_floor) >= 200:
+        floor_pts = near_floor
+
     pad = 0.55
     min_x = float(floor_pts[:, 0].min()) - pad
     min_z = float(floor_pts[:, 2].min()) - pad
