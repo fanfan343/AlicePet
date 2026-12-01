@@ -115,9 +115,81 @@ TOOLS: list[dict[str, Any]] = [
                 "action": {"type": "string", "enum": ["start", "prompt", "stop"], "description": "Control action (default 'prompt')."},
                 "prompt": {"type": "string", "description": "English motion description for ARDY (e.g. 'a gentle anime girl waves cheerfully')."},
                 "cfg": {"type": "number", "minimum": 1.0, "maximum": 6.0, "description": "Optional classifier-free guidance weight."},
+                "lifecycle": {
+                    "type": "string",
+                    "enum": ["oneshot", "sustained"],
+                    "description": "Optional motion lifecycle: 'oneshot' plays the action for 'duration' then returns to idle; 'sustained' keeps it as a looping posture.",
+                },
+                "duration": {"type": "number", "minimum": 0.2, "description": "Optional one-shot duration in seconds (used when lifecycle='oneshot')."},
             },
             "additionalProperties": False,
         },
+    },
+    {
+        "name": "spawn_vfx",
+        "description": (
+            "Spawn a procedural maneki-vfx effect (from workspace 'vfx/' recipes) attached to a semantic "
+            "bone anchor on Alice's body or to the world origin."
+        ),
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "effect": {"type": "string", "description": "VFX recipe name (e.g. 'sparkle_burst', without .vfx.json)."},
+                "anchor": {
+                    "type": "string",
+                    "enum": ["world", "head", "chest", "leftHand", "rightHand", "feet"],
+                    "description": "Bone anchor for the effect (default 'world').",
+                },
+                "ttl": {"type": "number", "minimum": 0.1, "description": "Optional effect lifetime in seconds."},
+                "scale": {"type": "number", "minimum": 0.1, "description": "Optional uniform effect scale (default 1.0)."},
+            },
+            "required": ["effect"],
+            "additionalProperties": False,
+        },
+    },
+    {
+        "name": "trigger_rim_aura",
+        "description": "Trigger a temporary colored rim-light aura around Alice's model silhouette.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "color": {"type": "string", "description": "Aura color name (e.g. 'sakura', 'gold', 'cyan')."},
+                "intensity": {"type": "number", "minimum": 0.0, "maximum": 1.0, "description": "Aura strength (0..1, default 0.85)."},
+                "ttl": {"type": "number", "minimum": 0.1, "description": "Aura lifetime in seconds (default 4.0)."},
+            },
+            "additionalProperties": False,
+        },
+    },
+    {
+        "name": "clear_vfx",
+        "description": "Clear all active procedural VFX effects and any active rim aura.",
+        "inputSchema": {"type": "object", "properties": {}, "additionalProperties": False},
+    },
+    {
+        "name": "focus_camera",
+        "description": (
+            "Softly focus the camera on a semantic bone anchor (e.g. face close-up), or reset camera focus "
+            "back to the saved framing."
+        ),
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "action": {"type": "string", "enum": ["focus", "reset"], "description": "Focus or reset (default 'focus')."},
+                "anchor": {
+                    "type": "string",
+                    "enum": ["head", "chest", "leftHand", "rightHand", "feet", "world"],
+                    "description": "Bone anchor to focus on (required when action='focus').",
+                },
+                "distance": {"type": "number", "minimum": 0.1, "description": "Optional camera distance from the anchor."},
+                "ttl": {"type": "number", "minimum": 0.1, "description": "Optional focus lease duration in seconds."},
+            },
+            "additionalProperties": False,
+        },
+    },
+    {
+        "name": "get_performance",
+        "description": "Read lightweight runtime performance metrics: CPU stage timings, GPU/VRAM usage, subprocess RSS, and P95 latency.",
+        "inputSchema": {"type": "object", "properties": {}, "additionalProperties": False},
     },
     {
         "name": "walk_and_sit",
@@ -222,7 +294,33 @@ def call_tool(name: str, args: dict[str, Any]) -> dict[str, Any]:
     elif name == "set_look":
         res = http_json("POST", "/look", args)
     elif name == "ardy_action":
-        res = http_json("POST", "/ardy", args)
+        body: dict[str, Any] = {"action": args.get("action", "prompt")}
+        for key in ("prompt", "cfg", "lifecycle", "duration"):
+            if args.get(key) is not None:
+                body[key] = args[key]
+        res = http_json("POST", "/ardy", body)
+    elif name == "spawn_vfx":
+        body = {"action": "spawn"}
+        for key in ("effect", "anchor", "ttl", "scale"):
+            if args.get(key) is not None:
+                body[key] = args[key]
+        res = http_json("POST", "/vfx", body)
+    elif name == "trigger_rim_aura":
+        body = {"action": "rim_aura"}
+        for key in ("color", "intensity", "ttl"):
+            if args.get(key) is not None:
+                body[key] = args[key]
+        res = http_json("POST", "/vfx", body)
+    elif name == "clear_vfx":
+        res = http_json("POST", "/vfx", {"action": "clear"})
+    elif name == "focus_camera":
+        body = {"action": args.get("action", "focus")}
+        for key in ("anchor", "distance", "ttl"):
+            if args.get(key) is not None:
+                body[key] = args[key]
+        res = http_json("POST", "/camera/focus", body)
+    elif name == "get_performance":
+        res = http_json("GET", "/perf")
     elif name == "play_vrma":
         res = http_json("POST", "/vrma", args)
     elif name == "walk_and_sit":

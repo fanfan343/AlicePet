@@ -10,6 +10,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     var statusItem: NSStatusItem!
     var lipSyncTuningPanel: AudioLipSyncTuningPanel?
     var ardyLabPanel: ArdyLabPanel?
+    var performanceMonitorPanel: PerformanceMonitorPanel?
+    private var guideOverlayView: WindowGuideOverlayView?
     let controlServer = LocalControlServer()
 
     var isClickThrough: Bool = false
@@ -19,6 +21,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     let lightingPresetKey = "mtoonLightingPreset"
     let outlineStyleKey = "mtoonOutlineStyle"
+    let photographyPresetKey = "photographyPreset"
+    let framePacingModeKey = "framePacingMode"
     let vmcPortKey = "vmcListenPort"
     let vmcAppliesHipsPositionKey = "vmcAppliesHipsPosition"
     let motionBodyKey = "localMotionEnableBody"
@@ -90,6 +94,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
            let style = OutlineStyle(rawValue: savedOutline) {
             controller.setOutlineStyle(style)
         }
+        if let savedPhoto = defaults.string(forKey: photographyPresetKey),
+           let photoPreset = PhotographyPreset(rawValue: savedPhoto) {
+            controller.setPhotographyPreset(photoPreset)
+        }
+        if let savedPacing = defaults.string(forKey: framePacingModeKey),
+           let pacing = FramePacingMode(rawValue: savedPacing) {
+            controller.framePacingMode = pacing
+        }
         if defaults.object(forKey: vmcAppliesHipsPositionKey) != nil {
             controller.vmcController.appliesHipsPosition = defaults.bool(forKey: vmcAppliesHipsPositionKey)
         }
@@ -131,6 +143,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         window.level = .floating
         window.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
         window.isMovableByWindowBackground = false
+        window.acceptsMouseMovedEvents = true
 
         mtkView = PetMetalView(frame: NSRect(origin: .zero, size: size), device: controller.device)
         mtkView.autoresizingMask = [.width, .height]
@@ -145,8 +158,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         mtkView.preferredFramesPerSecond = 60
         mtkView.delegate = controller
 
+        let guide = WindowGuideOverlayView(frame: mtkView.bounds)
+        guide.autoresizingMask = [.width, .height]
+        mtkView.addSubview(guide)
+        guideOverlayView = guide
+
         mtkView.onOrbitDrag = { [weak self] dx, dy in
             guard let self else { return }
+            self.controller.cameraFocusController.cancelForUserControl()
             if self.controller.isPictureWorldActive {
                 if let gs = self.controller.pictureWorldRenderer.gaussianRendererIfLoaded, gs.isActive {
                     gs.nudgeParallax(deltaX: dx, deltaY: dy)
@@ -157,6 +176,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
         mtkView.onPanDrag = { [weak self] dx, dy in
             guard let self else { return }
+            self.controller.cameraFocusController.cancelForUserControl()
             if self.controller.isPictureWorldActive {
                 self.controller.panPictureWorldCanvas(deltaX: dx, deltaY: dy)
             } else {
@@ -165,6 +185,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
         mtkView.onZoom = { [weak self] dy in
             guard let self else { return }
+            self.controller.cameraFocusController.cancelForUserControl()
             if self.controller.isPictureWorldActive {
                 self.controller.zoomPictureWorldCanvas(deltaY: dy)
             } else {
@@ -173,6 +194,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
         mtkView.onDoubleClick = { [weak self] in
             guard let self else { return }
+            self.controller.cameraFocusController.cancelForUserControl()
             if self.controller.isPictureWorldActive {
                 self.controller.resetPictureWorldViewAndAvatar()
             } else {
@@ -184,6 +206,65 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             let preferCoreML = CoreMLDepthSceneBuilder.locateModels() != nil
             self.buildPictureWorldFromImageURL(url, preferCoreML: preferCoreML)
         }
+        mtkView.onWindowResizeScroll = { [weak self] delta in
+            guard let self, let window = self.window else { return }
+            let current = window.frame
+            let aspect = current.width / max(current.height, 1)
+            let factor = CGFloat(exp(Double(delta) * 0.025))
+            let newWidth = min(max(current.width * factor, 260), 980)
+            guard abs(newWidth - current.width) > 0.5 else { return }
+            let newHeight = newWidth / aspect
+            // Anchor around the bottom-center so her feet stay planted.
+            let frame = NSRect(
+                x: current.midX - newWidth * 0.5,
+                y: current.minY,
+                width: newWidth,
+                height: newHeight
+            )
+            window.setFrame(frame, display: true)
+            self.guideOverlayView?.pulseGuide(sizeText: "\(Int(round(newWidth))) × \(Int(round(newHeight)))")
+        }
+        mtkView.onSingleClick = { [weak self] point in
+            guard let self else { return }
+            self.controller.handleViewClick(at: point, in: self.mtkView)
+        }
+        mtkView.onHoverMoved = { [weak self] point in
+            guard let self else { return }
+            self.controller.handleViewHover(at: point, in: self.mtkView)
+        }
+        mtkView.onWindowDragged = { [weak self] dx, dy in
+            self?.controller.handleWindowDragged(dx: dx, dy: dy)
+        }
+        mtkView.onMediaFileDropped = { [weak self] url in
+            guard let self else { return }
+            switch url.pathExtension.lowercased() {
+            case "vrm":
+                UserDefaults.standard.set(url.path, forKey: AppDelegate.lastModelPathKey)
+                Task { @MainActor in
+                    try? await self.controller.loadModel(from: url)
+                    self.refreshMenus()
+                }
+            case "vrma":
+                _ = try? self.controller.playVRMA(from: url, loop: true)
+                self.updateStatusBarTitle()
+                self.refreshMenus()
+            case "wav", "mp3", "m4a", "aac", "flac", "ogg":
+                _ = self.controller.startAudioFaceTest(audioURL: url, maxSeconds: 0)
+                self.updateStatusBarTitle()
+                self.lipSyncTuningPanel?.setPlayingState(
+                    self.controller.localAudioFaceActive,
+                    audioName: self.controller.localAudioFaceService.activeAudioName
+                )
+                self.refreshMenus()
+            default:
+                guard !self.sceneBuildInProgress else { return }
+                let preferCoreML = CoreMLDepthSceneBuilder.locateModels() != nil
+                self.buildPictureWorldFromImageURL(url, preferCoreML: preferCoreML)
+            }
+        }
+        mtkView.onUserActivity = { [weak self] in
+            self?.controller.notifyUserInteraction()
+        }
         mtkView.contextMenuProvider = { [weak self] in
             self?.buildMenu() ?? NSMenu()
         }
@@ -191,18 +272,36 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         controller.hostView = mtkView
         window.contentView = mtkView
         window.makeKeyAndOrderFront(nil)
+        observeWindowAndPowerState()
+        controller.updateFramePacing(force: true)
+    }
+
+    private func observeWindowAndPowerState() {
+        let nc = NotificationCenter.default
+        let wake: @Sendable (Notification) -> Void = { [weak self] _ in
+            Task { @MainActor [weak self] in
+                self?.controller.updateFramePacing(force: true)
+            }
+        }
+        nc.addObserver(forName: NSWindow.didChangeOcclusionStateNotification, object: window, queue: .main, using: wake)
+        nc.addObserver(forName: NSWindow.didMiniaturizeNotification, object: window, queue: .main, using: wake)
+        nc.addObserver(forName: NSWindow.didDeminiaturizeNotification, object: window, queue: .main, using: wake)
+        nc.addObserver(forName: NSNotification.Name.NSProcessInfoPowerStateDidChange, object: nil, queue: .main, using: wake)
     }
 
     private func bindControllerCallbacks() {
         controller.onPictureWorldChanged = { [weak self] in
+            self?.controller.notifyUserInteraction()
             self?.syncWindowForPictureWorld()
             self?.refreshMenus()
         }
         controller.pictureWorldRenderer.onGaussianStateChanged = { [weak self] in
+            self?.controller.notifyUserInteraction()
             self?.refreshMenus()
         }
         controller.onVMCStatusChanged = { [weak self] in
             guard let self else { return }
+            self.controller.notifyUserInteraction()
             self.updateStatusBarTitle()
             self.lipSyncTuningPanel?.setPlayingState(
                 self.controller.localAudioFaceActive,
@@ -248,6 +347,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
         if controller.localAudioFaceActive {
             badges.append(controller.animationMixer.audioFaceChannel.hasFreshFrame ? "🗣️" : "🗣️(推理中)")
+        }
+        if controller.headParallaxActive {
+            badges.append("👀")
         }
         statusItem.button?.title = badges.isEmpty ? "AlicePet" : "AlicePet · " + badges.joined(separator: "")
     }

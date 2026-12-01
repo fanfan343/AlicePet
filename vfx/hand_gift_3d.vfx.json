@@ -1,0 +1,97 @@
+{
+  "format": "maneki-vfx/0",
+  "name": "hand_gift_3d",
+  "space": "3d",
+  "duration": 3.0,
+  "loop": true,
+  "comment": "V1 bone-anchored magical starlight gift orb held in the avatar's hand: glowing soft core, delicate pulsing energy ring, and rising golden/sakura stardust particles.",
+  "palette": {
+    "core": "#fff8e8",
+    "primary": "#ff9ed2",
+    "secondary": "#7ee8ff"
+  },
+  "layers": [
+    {
+      "id": "gift_core",
+      "type": "sprite",
+      "role": "core",
+      "billboard": true,
+      "position": [0, 0.03, 0],
+      "size": [0.16, 0.16],
+      "material": {
+        "nodes": [
+          { "id": "g", "op": "shape", "shape": "glow", "radius": 0.9, "thickness": 0.45 }
+        ],
+        "color": "$core",
+        "alpha": "g",
+        "emission": 2.4
+      },
+      "opacity": { "curve": [[0, 0.85], [0.5, 1.0], [1, 0.85]], "ease": "in_out" }
+    },
+    {
+      "id": "gift_halo",
+      "type": "sprite",
+      "role": "glow",
+      "billboard": true,
+      "position": [0, 0.03, 0],
+      "size": [0.24, 0.24],
+      "material": {
+        "nodes": [
+          { "id": "r", "op": "shape", "shape": "ring", "radius": 0.78, "thickness": 0.14 }
+        ],
+        "color": "$primary",
+        "alpha": "r",
+        "emission": 2.1
+      },
+      "opacity": { "curve": [[0, 0.6], [0.5, 0.95], [1, 0.6]], "ease": "in_out" }
+    },
+    {
+      "id": "gift_stardust",
+      "type": "burst",
+      "role": "accent",
+      "rate": 28,
+      "prewarm": true,
+      "seed": 42,
+      "emit_shape": "sphere",
+      "emit_size": [0.10, 0.10, 0.10],
+      "position": [0, 0.03, 0],
+      "direction": [0, 1, 0],
+      "speed": [0.06, 0.18],
+      "spread": 0.85,
+      "gravity": -0.06,
+      "drag": 0.4,
+      "sway": 0.05,
+      "sway_rate": [0.3, 0.7],
+      "lifetime": [0.9, 1.8],
+      "size": [0.014, 0.032],
+      "size_over_life": [[0, 0.4], [0.3, 1.0], [1, 0.2]],
+      "alpha_over_life": [[0, 0], [0.18, 1.0], [0.75, 0.8], [1, 0]],
+      "flicker": 0.45,
+      "shape": "spark",
+      "color": "$secondary",
+      "emission": 2.6
+    },
+    {
+      "id": "gift_pink_motes",
+      "type": "burst",
+      "role": "ambient",
+      "rate": 18,
+      "prewarm": true,
+      "seed": 88,
+      "emit_shape": "ring",
+      "emit_size": [0.11, 0.11, 0.11],
+      "position": [0, 0.03, 0],
+      "direction": [0, 1, 0],
+      "speed": [0.03, 0.10],
+      "spread": 0.5,
+      "orbit": 1.6,
+      "lifetime": [1.2, 2.2],
+      "size": [0.012, 0.024],
+      "size_over_life": [[0, 0.6], [0.5, 1.0], [1, 0.3]],
+      "alpha_over_life": [[0, 0], [0.25, 0.9], [0.8, 0.7], [1, 0]],
+      "shape": "dot",
+      "color": "$primary",
+      "emission": 2.0
+    }
+  ]
+}

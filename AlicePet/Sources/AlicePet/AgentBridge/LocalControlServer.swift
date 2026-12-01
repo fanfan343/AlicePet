@@ -177,6 +177,12 @@ final class LocalControlServer {
         case ("GET", "/state"):
             return (200, facade.statePayload(), "mode=\(facade.isPictureWorldActive ? "picture_world" : "desktop_pet")")
 
+        case ("GET", "/perf"):
+            return (200, facade.performancePayload(), "ok")
+
+        case ("POST", "/reload"):
+            return facade.reloadRuntimeConfigs()
+
         case ("POST", "/observe"):
             return await facade.observe(outputPath: json["outputPath"] as? String)
 
@@ -193,7 +199,29 @@ final class LocalControlServer {
             return facade.controlArdy(
                 action: (json["action"] as? String)?.lowercased() ?? "prompt",
                 prompt: json["prompt"] as? String,
-                cfg: (json["cfg"] as? NSNumber)?.doubleValue
+                cfg: (json["cfg"] as? NSNumber)?.doubleValue,
+                lifecycle: json["lifecycle"] as? String,
+                duration: (json["duration"] as? NSNumber)?.doubleValue
+            )
+
+        case ("POST", "/vfx"):
+            return facade.controlVFX(
+                action: (json["action"] as? String)?.lowercased() ?? "spawn",
+                effect: json["effect"] as? String,
+                anchor: json["anchor"] as? String,
+                ttl: (json["ttl"] as? NSNumber)?.floatValue,
+                scale: (json["scale"] as? NSNumber)?.floatValue,
+                color: json["color"] as? String,
+                intensity: (json["intensity"] as? NSNumber)?.floatValue
+            )
+
+        case ("POST", "/camera/focus"):
+            let actionStr = (json["action"] as? String)?.lowercased() ?? "focus"
+            return facade.controlCameraFocus(
+                anchor: json["anchor"] as? String,
+                distance: (json["distance"] as? NSNumber)?.floatValue,
+                ttl: (json["ttl"] as? NSNumber)?.doubleValue,
+                reset: actionStr == "reset" || actionStr == "release"
             )
 
         case ("POST", "/vrma"):

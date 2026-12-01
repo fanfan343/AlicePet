@@ -1,0 +1,69 @@
+{
+  "format": "maneki-vfx/0", "name": "dust_motes_3d", "space": "3d", "duration": 8.0, "loop": true,
+  "comment": "Dust motes in a shaft of sunlight falling into a dark room. The motes live in a camera volume with follow_camera false: dust is only seen where the light catches it, so the box stays on the beam (a place in the room) instead of traveling with the camera, which would light motes in the dark corners and outside the room. The box wraps, so a mote that drifts out of the beam comes back in on the far side and the beam never empties; volume_fade dims motes near the box's sides, which reads as the beam's soft edge. Every color is one of the effect's own palette names (sun, mote, glint): a style grades them (dimmer, desaturated, warmer) but replaces only the five standard names, so dust never turns neon.",
+  "palette": {"sun": "#ffdca8", "mote": "#fff0d6", "glint": "#fffaf0"},
+  "glow": {"intensity": 0.8, "bloom": 0.03, "threshold": 1.0},
+  "preview": {"extent": 1.7, "ground": 0, "center": [0, 1.5, 0], "background": "#0b0a0e"},
+  "layers": [
+    {
+      "id": "beam", "type": "mesh_shell", "role": "glow",
+      "comment": "The shaft itself, as context for the motes: an open cone from the ceiling to the floor, bright where it faces the camera and fading at its silhouette (1 - fresnel), at the ceiling and at the floor. Low opacity: the motes are the subject. Slow noise scrolls down it on the loop's own clock, so it never jumps at the wrap; the opacity breathes (a cloud passing) and ends on the value it starts on.",
+      "mesh": {"shape": "cylinder", "radius_bottom": 0.85, "radius_top": 0.6, "height": 3.6, "segments": 64},
+      "material": {
+        "nodes": [
+          {"id": "rim", "op": "fresnel", "power": 1.0},
+          {"id": "face", "op": "remap", "in": "rim", "from": [1.0, 0.0], "to": [0.0, 1.0], "power": 2.4},
+          {"id": "height", "op": "mask", "axis": "v", "start": 0.0, "end": 1.0, "feather_start": 0.35, "feather_end": 0.3},
+          {"id": "haze", "op": "noise", "scale": [3, 2], "speed": [0.0, -0.025], "octaves": 2, "seed": 4},
+          {"id": "thick", "op": "remap", "in": "haze", "from": [0.2, 0.8], "to": [0.35, 1.0]},
+          {"id": "shaft", "op": "math", "fn": "multiply", "a": "face", "b": "height"},
+          {"id": "body", "op": "math", "fn": "multiply", "a": "shaft", "b": "thick"}
+        ],
+        "color": "$sun", "alpha": "body", "emission": 0.9
+      },
+      "opacity": {"curve": [[0, 0.1], [0.35, 0.13], [0.7, 0.08], [1, 0.1]], "ease": "in_out"}
+    },
+    {
+      "id": "pool", "type": "sprite", "role": "ground",
+      "comment": "Where the shaft lands: a soft patch of light on the floor, breathing with the beam. Its opacity stays under half of a 3-step alpha (0.16) and its emission carries the light instead, so a style with alpha_steps (toon) drops the patch cleanly rather than cutting a small hard disc out of its middle. The beam above is fainter still and drops the same way.",
+      "billboard": false, "plane": "xz", "position": [0, 0.01, 0], "size": [2.1, 2.1],
+      "material": {
+        "nodes": [
+          {"id": "g", "op": "shape", "shape": "glow", "radius": 1.0, "thickness": 0.45}
+        ],
+        "color": "$sun", "alpha": "g", "emission": 1.4
+      },
+      "opacity": {"curve": [[0, 0.14], [0.35, 0.16], [0.7, 0.12], [1, 0.14]], "ease": "in_out"}
+    },
+    {
+      "id": "room_dust", "type": "burst", "role": "ambient", "rate": 30, "prewarm": true, "seed": 21,
+      "comment": "Tertiary: dust in the dark of the room, barely lit, in a wider box around the shaft. Below the glow threshold, so it never blooms.",
+      "emit_shape": "volume", "follow_camera": false, "emit_size": [2.4, 1.6, 1.6], "position": [0, 1.75, 0],
+      "volume_fade": 0.25,
+      "speed": [0.01, 0.04], "spread": 1.0, "turbulence": 0.04, "sway": 0.08, "sway_rate": [0.05, 0.15],
+      "lifetime": [7, 10], "size": [0.015, 0.03], "size_over_life": [[0, 1], [1, 1]],
+      "alpha_over_life": [[0, 0], [0.25, 0.35], [0.75, 0.35], [1, 0]],
+      "shape": "dot", "color": "$mote", "emission": 0.6
+    },
+    {
+      "id": "motes", "type": "burst", "role": "ambient", "rate": 45, "prewarm": true, "seed": 22,
+      "comment": "Primary: motes inside the shaft. A slow drift (speed in every direction, no drag), a slow sway and a small turbulence make them curl and hang rather than fall. volume_fade 0.35 fades them toward the box's sides, the beam's soft edge.",
+      "emit_shape": "volume", "follow_camera": false, "emit_size": [0.45, 1.6, 0.45], "position": [0, 1.75, 0],
+      "volume_fade": 0.35,
+      "speed": [0.01, 0.05], "spread": 1.0, "turbulence": 0.05, "sway": 0.08, "sway_rate": [0.05, 0.15],
+      "lifetime": [6, 9], "size": [0.016, 0.05], "size_over_life": [[0, 0.7], [0.5, 1], [1, 0.8]],
+      "alpha_over_life": [[0, 0], [0.2, 1], [0.75, 1], [1, 0]], "flicker": 0.35,
+      "shape": "dot", "color": "$mote", "emission": 1.6
+    },
+    {
+      "id": "glints", "type": "burst", "role": "ambient", "rate": 6, "prewarm": true, "seed": 23,
+      "comment": "Secondary: now and then a mote turns and catches the sun, a brighter twinkle (strong flicker) that blooms.",
+      "emit_shape": "volume", "follow_camera": false, "emit_size": [0.4, 1.5, 0.4], "position": [0, 1.75, 0],
+      "volume_fade": 0.35,
+      "speed": [0.01, 0.04], "spread": 1.0, "turbulence": 0.05, "sway": 0.08, "sway_rate": [0.05, 0.15],
+      "lifetime": [4, 7], "size": [0.04, 0.07], "size_over_life": [[0, 0.6], [0.5, 1], [1, 0.6]],
+      "alpha_over_life": [[0, 0], [0.2, 1], [0.8, 1], [1, 0]], "flicker": 0.9,
+      "shape": "dot", "color": "$glint", "emission": 4.5
+    }
+  ]
+}

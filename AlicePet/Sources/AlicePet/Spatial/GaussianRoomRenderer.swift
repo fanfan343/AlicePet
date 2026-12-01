@@ -137,8 +137,23 @@ final class GaussianRoomRenderer {
         }
     }
 
+    /// Additive ParaPeek-style webcam head-tracked parallax offset in meters.
+    var headParallaxOffset: SIMD3<Float> = .zero {
+        didSet {
+            if simd_length(headParallaxOffset - oldValue) > 0.0015 {
+                lastParallaxChangeTime = CACurrentMediaTime()
+                lastBakedWasFullRes = false
+            }
+        }
+    }
+
     var hasLoadedSplats: Bool { splatBuffer != nil && splatCount > 0 && indexBuffers.count == 2 }
     var isActive: Bool { isEnabled && hasLoadedSplats }
+
+    /// True while 3DGS is sorting, dragging, or awaiting its full-res static bake freeze.
+    var needsHighRefreshRate: Bool {
+        isActive && (isSortInFlight || !lastBakedWasFullRes || (CACurrentMediaTime() - lastParallaxChangeTime) < 0.35)
+    }
 
     init(device: MTLDevice, colorFormat: MTLPixelFormat = .bgra8Unorm) throws {
         self.device = device
@@ -315,7 +330,12 @@ final class GaussianRoomRenderer {
         let fwd = simd_normalize(cfg.camTarget - baseEye)
         let right = simd_normalize(simd_cross(fwd, cfg.camUp))
         let up = simd_normalize(simd_cross(right, fwd))
-        let eye = baseEye + right * parallaxOffset.x + up * parallaxOffset.y + fwd * parallaxOffset.z
+        let total = SIMD3<Float>(
+            max(-0.48, min(0.48, parallaxOffset.x + headParallaxOffset.x)),
+            max(-0.28, min(0.28, parallaxOffset.y + headParallaxOffset.y)),
+            max(-0.35, min(0.45, parallaxOffset.z + headParallaxOffset.z))
+        )
+        let eye = baseEye + right * total.x + up * total.y + fwd * total.z
         let target = baseEye + fwd * 3.6
         return (eye, target, up)
     }

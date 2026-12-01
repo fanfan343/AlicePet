@@ -18,6 +18,29 @@ extension AppDelegate {
         )
         labMenu.addItem(openArdyItem)
 
+        labMenu.addItem(makeToggleItem(
+            "性能监测器 (CPU / GPU / 显存)…",
+            action: #selector(togglePerformanceMonitorPanel),
+            isOn: performanceMonitorPanel?.isVisible ?? false
+        ))
+
+        // One-click ARDY × Model-Interactive VFX × C8 Camera Focus feasibility showcase
+        let demoMenu = NSMenu()
+        let demoChoices: [(String, Int)] = [
+            ("演示 1：右手星光礼球 + 镜头聚焦右手 + ARDY 展示（自动回 Idle）", 1),
+            ("演示 2：ARDY 开心转圈（短时租约自动回 Idle）+ 全身樱粉边缘光", 2),
+            ("演示 3：复合演出（镜头拉近脸部 + 右手礼球 + 冰蓝边缘光 + ARDY）", 3),
+            ("清除所有测试特效与镜头引导", 0),
+        ]
+        for (title, tag) in demoChoices {
+            if tag == 0 { demoMenu.addItem(.separator()) }
+            let item = NSMenuItem(title: title, action: #selector(triggerInteractiveFeasibilityDemo(_:)), keyEquivalent: "")
+            item.target = self
+            item.tag = tag
+            demoMenu.addItem(item)
+        }
+        labMenu.addItem(makeSubmenuRoot("多模态交互测试 (ARDY × VFX × 镜头)", submenu: demoMenu))
+
         let audioMenu = NSMenu()
         let audioTestTitle = controller.localAudioFaceActive
             ? "停止音频口型测试（\(controller.localAudioFaceService.activeAudioName ?? "播放中")）"

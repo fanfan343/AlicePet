@@ -1,0 +1,93 @@
+{
+  "format": "maneki-vfx/0",
+  "name": "click_ripple",
+  "space": "3d",
+  "duration": 0.9,
+  "loop": false,
+  "comment": "A soft expanding halo of light: billboard glow, one crisp ring, a thinner dashed micro-spark ring that erodes into glints, and a few diamond sparkles drifting outward. 3D world-space, depth-tested against the avatar.",
+  "palette": {
+    "core": "#ffffff",
+    "halo": "#bfe4ff",
+    "tint": "#ffd2ea"
+  },
+  "layers": [
+    {
+      "id": "ripple_glow",
+      "type": "sprite",
+      "role": "glow",
+      "billboard": true,
+      "life": 0.88,
+      "size": { "curve": [[0, 0.12], [1, 0.62]], "ease": "expo_out" },
+      "opacity": { "curve": [[0, 0.9], [0.55, 0.55], [1, 0]], "ease": "out" },
+      "material": {
+        "nodes": [
+          { "id": "g", "op": "shape", "shape": "glow", "radius": 0.95, "thickness": 0.9 }
+        ],
+        "color": "$halo",
+        "alpha": "g",
+        "emission": 1.7
+      }
+    },
+    {
+      "id": "ripple_ring",
+      "type": "sprite",
+      "role": "core",
+      "billboard": true,
+      "life": 0.82,
+      "size": { "curve": [[0, 0.10], [1, 0.56]], "ease": "expo_out" },
+      "opacity": { "curve": [[0, 1], [0.65, 0.8], [1, 0]], "ease": "out" },
+      "material": {
+        "nodes": [
+          { "id": "r", "op": "shape", "shape": "ring", "radius": 0.74, "thickness": 0.055 }
+        ],
+        "color": "$core",
+        "alpha": "r",
+        "emission": 2.6
+      }
+    },
+    {
+      "id": "ripple_micro_sparks",
+      "type": "sprite",
+      "role": "accent",
+      "billboard": true,
+      "start": 0.05,
+      "life": 0.8,
+      "size": { "curve": [[0, 0.14], [1, 0.5]], "ease": "expo_out" },
+      "opacity": { "curve": [[0, 0], [0.12, 0.85], [1, 0]], "ease": "in_out" },
+      "material": {
+        "nodes": [
+          { "id": "ring", "op": "shape", "shape": "ring", "radius": 0.82, "thickness": 0.045 },
+          { "id": "grain", "op": "noise", "scale": [30, 30], "octaves": 2, "seed": 9 },
+          { "id": "grain_n", "op": "remap", "in": "grain", "from": [0.35, 0.68], "to": [0, 1] },
+          { "id": "dashes", "op": "math", "fn": "multiply", "a": "ring", "b": "grain_n" },
+          { "id": "fade", "op": "erode", "in": "dashes", "amount": { "curve": [[0, 0.0], [0.4, 0.28], [1, 0.72]] }, "softness": 0.05 }
+        ],
+        "color": "$tint",
+        "alpha": "fade",
+        "emission": 2.2
+      }
+    },
+    {
+      "id": "ripple_glints",
+      "type": "burst",
+      "role": "sparks",
+      "count": 14,
+      "seed": 173,
+      "emit_shape": "point",
+      "direction": [0, 0, 1],
+      "spread": 1.0,
+      "speed": [0.10, 0.36],
+      "drag": 2.6,
+      "gravity": 0.04,
+      "lifetime": [0.3, 0.52],
+      "size": [0.006, 0.013],
+      "size_over_life": [[0, 0.3], [0.3, 1.0], [1, 0.1]],
+      "alpha_over_life": [[0, 0], [0.18, 0.9], [0.6, 0.75], [1, 0]],
+      "flicker": 0.5,
+      "spin": [-90, 90],
+      "shape": "diamond",
+      "color": [[0, "$core"], [0.5, "$halo"], [1, "$tint"]],
+      "emission": 2.4
+    }
+  ]
+}

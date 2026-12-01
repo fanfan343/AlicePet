@@ -1,0 +1,89 @@
+{
+  "format": "maneki-vfx/0", "name": "heal_aura_3d", "space": "3d", "duration": 1.2,
+  "comment": "A heal received by a character standing at the origin (about 1.8 m tall). One-shot, not a loop: a heal is a gameplay event (a potion, a spell landing), so spawn() plays it once and frees it; a held regeneration aura would be its own looping effect. Beats: a ground ring blooms out from the feet (0 to 0.15 s), swirling lines spiral up around the body and tighten toward the head (0.05 to about 1.2 s), a faint light column rises with them, a few sparkles twinkle at head height at the peak (0.45 s), and slow motes drift up and fade by about 2 s.",
+  "palette": { "core": "#f2fff2", "primary": "#6dff9e", "secondary": "#19b86a", "accent": "#d8ffb8", "dark": "#04281a" },
+  "glow": {"intensity": 0.9, "bloom": 0.05, "threshold": 1.0},
+  "preview": {"extent": 1.35, "ground": 0, "center": [0, 1.0, 0]},
+  "events": [
+    {"type": "cue", "at": 0.0, "name": "heal"}
+  ],
+  "layers": [
+    {
+      "id": "ground_glow", "type": "sprite", "role": "ground", "billboard": false, "plane": "xz", "start": 0.0, "life": 1.2,
+      "position": [0, 0.01, 0],
+      "comment": "A soft pool of light under the feet that swells with the ring and fades slowly: it ties the effect to the ground.",
+      "size": {"curve": [[0, 0.6], [0.15, 1.9, "out"], [1, 1.6]]},
+      "opacity": {"curve": [[0, 0], [0.1, 0.7], [0.4, 0.5], [1, 0]]},
+      "material": {
+        "nodes": [{"id": "glow", "op": "shape", "shape": "glow", "radius": 1.0, "thickness": 0.5}],
+        "color": "$primary", "alpha": "glow", "emission": 1.2
+      }
+    },
+    {
+      "id": "ground_ring", "type": "mesh_shell", "role": "core", "start": 0.0, "life": 0.9, "position": [0, 0.02, 0],
+      "comment": "The anticipation and the first beat: a bright ring that rushes out from the feet (expo_out), then breaks up and fades.",
+      "mesh": {"shape": "ring", "inner": 0.86, "outer": 1.0},
+      "scale": {"curve": [[0, 0.25], [1, 0.8]], "ease": "expo_out"},
+      "material": {
+        "nodes": [
+          {"id": "band", "op": "mask", "axis": "v", "start": 0.0, "end": 1.0, "feather_start": 0.8, "feather_end": 0.1},
+          {"id": "grain", "op": "noise", "scale": [12, 1], "speed": [0.3, 0], "octaves": 2, "seed": 2},
+          {"id": "body", "op": "math", "fn": "multiply", "a": "band", "b": "grain"},
+          {"id": "cut", "op": "erode", "in": "body", "amount": {"curve": [[0, 0.05], [0.4, 0.2], [1, 0.75]], "ease": "in"}, "softness": 0.2},
+          {"id": "heat", "op": "gradient_map", "in": "band", "gradient": [[0, "$secondary"], [0.7, "$primary"], [1, "$accent"]]}
+        ],
+        "color": "heat", "alpha": "cut", "emission": {"curve": [[0, 3], [0.3, 2], [1, 1.2]]}
+      },
+      "opacity": {"curve": [[0, 1], [0.6, 0.8], [1, 0]]}
+    },
+    {
+      "id": "column", "type": "mesh_shell", "role": "glow", "start": 0.04, "life": 0.85,
+      "comment": "A faint column of light rising with the swirl: thin streaks (the noise's top end, remapped) scroll upward and the top fades out. Kept dim (x0.3) so the particles stay the primary read.",
+      "mesh": {"shape": "cylinder", "radius_bottom": 0.5, "radius_top": 0.4, "height": 1.9},
+      "scale": {"curve": [[0, [1, 0.25, 1]], [0.35, [1, 1, 1]]], "ease": "out"},
+      "material": {
+        "nodes": [
+          {"id": "fade", "op": "mask", "axis": "v", "start": 0.0, "end": 1.0, "feather_start": 0.05, "feather_end": 0.9},
+          {"id": "noise", "op": "noise", "scale": [14, 1], "speed": [0, -1.2], "octaves": 2, "seed": 5},
+          {"id": "streaks", "op": "remap", "in": "noise", "from": [0.45, 0.8], "to": [0, 1], "power": 1.5},
+          {"id": "body", "op": "math", "fn": "multiply", "a": "fade", "b": "streaks"},
+          {"id": "dim", "op": "math", "fn": "multiply", "a": "body", "b": 0.3}
+        ],
+        "color": "$primary", "alpha": "dim", "emission": 1.4
+      },
+      "opacity": {"curve": [[0, 0], [0.2, 1], [0.6, 0.7], [1, 0]]}
+    },
+    {
+      "id": "swirl", "type": "burst", "role": "trail", "start": 0.05, "life": 0.6, "rate": 55, "seed": 41,
+      "comment": "Primary: lines that spiral up around the body. A ring emitter at the feet, upward speed under a little drag (they slow near the head), orbit for the spiral, a partial attract toward the top of the head so the vortex tightens as it rises, and each particle drawn as a ribbon of its last 0.4 s, about a third of a turn (16 joints for the tight curve).",
+      "emit_shape": "ring", "emit_size": [0.42, 0, 0], "position": [0, 0.05, 0],
+      "direction": [0, 1, 0], "spread": 0.03, "speed": [2.4, 3.2], "drag": 1.2,
+      "orbit": [220, 300], "attract": 0.35, "attract_to": [0, 1.75, 0], "attract_power": 1.5,
+      "lifetime": [0.75, 0.95],
+      "ribbon": 0.4, "ribbon_segments": 16,
+      "size": [0.03, 0.05], "size_over_life": [[0, 0.2], [0.15, 1], [0.7, 0.8], [1, 0]],
+      "alpha_over_life": [[0, 0], [0.1, 1], [0.7, 0.8], [1, 0]],
+      "color": [[0, "$core"], [0.15, "$accent"], [0.45, "$primary"], [1, "$secondary"]], "emission": 2.5
+    },
+    {
+      "id": "sparkles", "type": "burst", "role": "sparks", "start": 0.4, "life": 0.25, "count": 9, "seed": 42,
+      "comment": "Secondary: a few twinkles around the head at the peak, where the swirl converges.",
+      "position": [0, 1.7, 0], "emit_shape": "sphere", "emit_size": [0.35, 0, 0],
+      "direction": [0, 1, 0], "spread": 1, "speed": [0.15, 0.4], "drag": 1,
+      "lifetime": [0.3, 0.5], "size": [0.06, 0.1], "aspect": [0.45, 0.5], "shape": "diamond",
+      "size_over_life": [[0, 0.3], [0.2, 1], [1, 0]],
+      "color": [[0, "$core"], [0.5, "$accent"], [1, "$primary"]], "emission": 4
+    },
+    {
+      "id": "motes", "type": "burst", "role": "ambient", "start": 0.3, "life": 0.5, "rate": 40, "seed": 43,
+      "comment": "Tertiary: slow motes drifting up through the body with a gentle sway. Born late (0.3 to 0.8 s) with lifetimes close together, so they carry the decay after the swirl is gone instead of thinning out early.",
+      "emit_shape": "box", "emit_size": [0.4, 0.5, 0.4], "position": [0, 0.6, 0],
+      "direction": [0, 1, 0], "spread": 0.15, "speed": [0.3, 0.7], "drag": 0.5, "gravity": 0.4,
+      "sway": 0.08, "sway_rate": [0.6, 1.2],
+      "lifetime": [0.85, 1.0], "size": [0.045, 0.075], "size_over_life": [[0, 0], [0.15, 1], [0.85, 0.9], [1, 0]],
+      "alpha_over_life": [[0, 1], [0.85, 1], [1, 0]],
+      "flicker": 0.3, "shape": "dot",
+      "color": [[0, "$core"], [0.25, "$accent"], [0.7, "$primary"], [1, "$secondary"]], "emission": 3
+    }
+  ]
+}

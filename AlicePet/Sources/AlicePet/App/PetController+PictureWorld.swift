@@ -12,7 +12,10 @@ extension PetController {
         if let lightRaw = pictureWorldRenderer.config?.lightingPreset,
            let preset = LightingPreset(rawValue: lightRaw) {
             setLightingPreset(preset)
+        } else {
+            applyLightingAndOutline()
         }
+        restoreRestRootTransform()
         applyPictureWorldRootTransform()
         settleSpringBonePhysics(warmupSteps: 16)
         onPictureWorldChanged?()
@@ -23,6 +26,8 @@ extension PetController {
     func loadEmptyTransparentPictureWorld() {
         sceneActionController.reset()
         pictureWorldRenderer.loadEmptyTransparentRoom()
+        applyLightingAndOutline()
+        restoreRestRootTransform()
         applyPictureWorldRootTransform()
         settleSpringBonePhysics(warmupSteps: 12)
         onPictureWorldChanged?()
@@ -32,6 +37,7 @@ extension PetController {
         guard pictureWorldRenderer.isActive else { return }
         sceneActionController.standUpOrCancel(on: self, stopArdy: false)
         pictureWorldRenderer.unloadScene()
+        applyLightingAndOutline()
         restoreRestRootTransform()
         camera.reset()
         settleSpringBonePhysics(warmupSteps: 12)
@@ -64,14 +70,47 @@ extension PetController {
 
     func resetPictureWorldViewAndAvatar() {
         guard pictureWorldRenderer.isActive else { return }
+        cameraFocusController.cancelForUserControl()
+
+        // With ARDY live, reset should be a natural walk home + turn to face the camera instead of
+        // a hard teleport. A second impatient double-click (already returning home) snaps instantly.
+        if localArdyActive {
+            let spawnPos = pictureWorldRenderer.config?.spawnPos ?? .zero
+            let spawnYaw = pictureWorldRenderer.config?.avatarSpawnYawRad ?? 0.0
+            let pos = pictureWorldRenderer.avatarWorldPosition
+            let yawDelta = abs(SceneActionController.shortestAngleDelta(
+                from: pictureWorldRenderer.avatarWorldYaw,
+                to: spawnYaw
+            ))
+            let isAwayFromHome = hypot(pos.x - spawnPos.x, pos.z - spawnPos.z) > 0.14
+                || yawDelta > 0.18
+                || sceneActionController.seatedAnchor != nil
+                || poseMode == .sit
+
+            if !sceneActionController.isReturningHome && isAwayFromHome {
+                pictureWorldRenderer.resetCanvasViewOnly()
+                if sceneActionController.startWalkHome(on: self) {
+                    _ = refreshSceneState(aspect: currentViewportAspect(), force: true)
+                    AppLogger.shared.info(
+                        "PictureWorld",
+                        "Double-click reset: ARDY walking smoothly back to origin & facing camera"
+                    )
+                    return
+                }
+            }
+        }
+
         sceneActionController.standUpOrCancel(on: self, stopArdy: false)
         pictureWorldRenderer.resetCanvasAndAvatarToOrigin()
+        pictureWorldRenderer.resetARDYRootTracking()
         if poseMode == .sit {
             setPoseMode(.stand)
         }
+        restoreRestRootTransform()
         applyPictureWorldRootTransform()
         settleSpringBonePhysics(warmupSteps: 8)
         _ = refreshSceneState(aspect: currentViewportAspect(), force: true)
+        AppLogger.shared.info("PictureWorld", "Reset view & avatar to origin")
     }
 
     func currentViewportAspect() -> Float {
@@ -173,10 +212,21 @@ extension PetController {
         var offset = pictureWorldRenderer.avatarWorldPosition
         offset.y += pictureWorldRenderer.groundHeight(atX: offset.x, z: offset.z)
         let yawQ = simd_quatf(angle: pictureWorldRenderer.avatarWorldYaw, axis: SIMD3<Float>(0, 1, 0))
+        // Some VRM 1.0 models (e.g. Repi) use the humanoid 'hips' bone itself as a root node.
+        // Overwriting its translation/rotation with the rest pose every frame would erase the
+        // ARDY/sitting delta and make the avatar twist diagonally in mid-air. Preserve the live
+        // animated delta and rotation for that node while still applying world yaw + floor offset.
+        let hipsIdx = model.humanoid?.getBoneNode(.hips)
         for (idx, node) in model.nodes.enumerated() where node.parent == nil {
             guard let rest = poseController.restNodeTransforms[idx] else { continue }
-            node.translation = rest.pos + offset
-            node.rotation = simd_normalize(yawQ * rest.rot)
+            if idx == hipsIdx {
+                let animDelta = node.translation - rest.pos
+                node.translation = rest.pos + yawQ.act(animDelta) + offset
+                node.rotation = simd_normalize(yawQ * node.rotation)
+            } else {
+                node.translation = rest.pos + offset
+                node.rotation = simd_normalize(yawQ * rest.rot)
+            }
             node.updateLocalMatrix()
         }
         model.updateNodeTransforms()

@@ -1,0 +1,250 @@
+{
+  "format": "maneki-vfx/0",
+  "name": "click_sparkle",
+  "space": "3d",
+  "duration": 0.9,
+  "loop": false,
+  "comment": "Snappy click sparkle: one crisp 4-point star pop, a quick diamond starburst, and a few glittering stardust motes scattering outward. 3D world-space so it spawns cleanly on any surface point of the avatar.",
+  "palette": {
+    "core": "#fffdf4",
+    "primary": "#ffe6a6",
+    "secondary": "#a9e6ff",
+    "accent": "#ffc4e2"
+  },
+  "layers": [
+    {
+      "id": "sparkle_star",
+      "type": "burst",
+      "role": "core",
+      "count": 1,
+      "seed": 11,
+      "emit_shape": "point",
+      "speed": [
+        0.0,
+        0.0
+      ],
+      "spread": 0.0,
+      "lifetime": [
+        0.5,
+        0.55
+      ],
+      "size": [
+        0.187,
+        0.22
+      ],
+      "aspect": [
+        1.0,
+        1.0
+      ],
+      "size_over_life": [
+        [
+          0,
+          0.15
+        ],
+        [
+          0.14,
+          1.0
+        ],
+        [
+          0.55,
+          0.78
+        ],
+        [
+          1,
+          0.05
+        ]
+      ],
+      "alpha_over_life": [
+        [
+          0,
+          0
+        ],
+        [
+          0.06,
+          1
+        ],
+        [
+          0.5,
+          0.85
+        ],
+        [
+          1,
+          0
+        ]
+      ],
+      "spin": [
+        -35,
+        35
+      ],
+      "shape": "star",
+      "color": [
+        [
+          0,
+          "$core"
+        ],
+        [
+          0.25,
+          "$primary"
+        ],
+        [
+          1,
+          "$accent"
+        ]
+      ],
+      "emission": 2.8
+    },
+    {
+      "id": "sparkle_ray_burst",
+      "type": "burst",
+      "role": "accent",
+      "count": 22,
+      "seed": 27,
+      "emit_shape": "point",
+      "direction": [
+        0,
+        0,
+        1
+      ],
+      "spread": 1.55,
+      "speed": [
+        0.5425,
+        1.6275
+      ],
+      "drag": 3.6,
+      "lifetime": [
+        0.28,
+        0.5
+      ],
+      "size": [
+        0.0264,
+        0.0528
+      ],
+      "aspect": [
+        1.0,
+        1.15
+      ],
+      "size_over_life": [
+        [
+          0,
+          0.2
+        ],
+        [
+          0.2,
+          1.0
+        ],
+        [
+          1,
+          0.1
+        ]
+      ],
+      "alpha_over_life": [
+        [
+          0,
+          0
+        ],
+        [
+          0.12,
+          1
+        ],
+        [
+          0.6,
+          0.85
+        ],
+        [
+          1,
+          0
+        ]
+      ],
+      "spin": [
+        -120,
+        120
+      ],
+      "flicker": 0.25,
+      "shape": "diamond",
+      "color": [
+        [
+          0,
+          "$core"
+        ],
+        [
+          0.45,
+          "$secondary"
+        ],
+        [
+          1,
+          "$primary"
+        ]
+      ],
+      "emission": 2.6
+    },
+    {
+      "id": "sparkle_stardust",
+      "type": "burst",
+      "role": "ambient",
+      "count": 16,
+      "seed": 43,
+      "emit_shape": "point",
+      "direction": [
+        0,
+        1,
+        0
+      ],
+      "spread": 1.55,
+      "speed": [
+        0.155,
+        0.5425
+      ],
+      "drag": 1.6,
+      "gravity": 0.22,
+      "sway": 0.018,
+      "sway_rate": [
+        0.3,
+        0.7
+      ],
+      "lifetime": [
+        0.5,
+        0.8
+      ],
+      "size": [
+        0.0132,
+        0.0286
+      ],
+      "size_over_life": [
+        [
+          0,
+          0.4
+        ],
+        [
+          0.3,
+          1.0
+        ],
+        [
+          1,
+          0.2
+        ]
+      ],
+      "alpha_over_life": [
+        [
+          0,
+          0
+        ],
+        [
+          0.15,
+          0.95
+        ],
+        [
+          0.7,
+          0.7
+        ],
+        [
+          1,
+          0
+        ]
+      ],
+      "flicker": 0.6,
+      "shape": "dot",
+      "color": "$secondary",
+      "emission": 2.2
+    }
+  ]
+}

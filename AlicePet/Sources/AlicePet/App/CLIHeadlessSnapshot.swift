@@ -24,6 +24,27 @@ func runHeadlessSnapshot(modelURL: URL, outputPath: String) -> Never {
         if let outlineRaw = parseCLIArg("--outline"), let style = OutlineStyle(rawValue: outlineRaw) {
             controller.setOutlineStyle(style)
         }
+        if let photoRaw = parseCLIArg("--photo"), let photoPreset = PhotographyPreset(rawValue: photoRaw) {
+            controller.setPhotographyPreset(photoPreset)
+        }
+        if let lutPath = parseCLIArg("--lut") {
+            _ = controller.setCustomLUT(url: URL(fileURLWithPath: lutPath))
+        }
+        if let vfxPath = parseCLIArg("--vfx") {
+            let vfxURL = ManekiVFXRenderer.resolveEffectURL(named: vfxPath) ?? URL(fileURLWithPath: vfxPath)
+            let anchor = parseCLIArg("--vfx-anchor").flatMap { BodyBoneAnchor(rawValue: $0) } ?? .world
+            let scale = Float(parseCLIArg("--vfx-scale") ?? "1.0") ?? 1.0
+            let summary = try controller.manekiVFXRenderer.spawnEffect(from: vfxURL, anchor: anchor, ttl: nil, scale: scale, replaceExisting: true)
+            let vfxTime = Float(parseCLIArg("--vfx-time") ?? "0.6") ?? 0.6
+            controller.manekiVFXRenderer.setElapsed(vfxTime)
+            print("ManekiVFX:", summary, "t=\(vfxTime)s")
+        }
+        if let auraColor = parseCLIArg("--rim-aura") {
+            let auraStrength = Float(parseCLIArg("--rim-aura-strength") ?? "0.90") ?? 0.90
+            controller.triggerModelRimAura(colorName: auraColor, intensity: auraStrength, ttl: 0)
+            controller.photographyPostProcessor.rimAuraLease.elapsed = 0.6
+            print("ModelRimAura: color=\(auraColor) strength=\(auraStrength)")
+        }
         if let poseRaw = parseCLIArg("--pose"), let pose = PetPoseMode(rawValue: poseRaw) {
             controller.setPoseMode(pose)
         }
@@ -140,7 +161,20 @@ func runHeadlessSnapshot(modelURL: URL, outputPath: String) -> Never {
         }
 
         let skipBase = (parseCLIArg("--vrma") != nil) || testSpeechGesture || (parseCLIArg("--emotion") != nil)
-        try await controller.renderSnapshot(to: URL(fileURLWithPath: outputPath), width: snapW, height: snapH, applyBaseState: !skipBase)
+        if !skipBase {
+            controller.applyAllBodyAndOutfitState(settlePhysics: true, animTime: 0.8)
+        }
+        if let focusRaw = parseCLIArg("--focus-anchor"), let focusAnchor = BodyBoneAnchor(rawValue: focusRaw) {
+            let dist = parseCLIArg("--focus-dist").flatMap { Float($0) }
+            controller.focusCamera(anchor: focusAnchor, distance: dist, ttl: nil)
+            controller.cameraFocusController.snapImmediate(
+                camera: &controller.camera,
+                model: controller.model,
+                fallbackRoot: controller.isPictureWorldActive ? controller.pictureWorldRenderer.avatarWorldPosition : .zero
+            )
+            print("CameraFocus: anchor=\(focusAnchor.rawValue) dist=\(String(format: "%.2fm", controller.camera.distance))")
+        }
+        try await controller.renderSnapshot(to: URL(fileURLWithPath: outputPath), width: snapW, height: snapH, applyBaseState: false)
         print("Snapshot saved to \(outputPath)")
     }
 }

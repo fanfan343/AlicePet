@@ -24,6 +24,9 @@ struct OrbitCamera {
     var yaw: Float = 0.0        // radians, 0 = front (+Z)
     var pitch: Float = 0.05     // radians, slight eye-level tilt
     var fovDegrees: Float = 32.0
+    /// Additive camera angles driven by optional ParaPeek-style head-tracked parallax.
+    var parallaxYawOffset: Float = 0.0
+    var parallaxPitchOffset: Float = 0.0
 
     var defaultTarget: SIMD3<Float> = SIMD3<Float>(0, 0.85, 0)
     var defaultDistance: Float = 2.4
@@ -94,11 +97,16 @@ struct OrbitCamera {
         distance = max(0.32, min(6.0, distance * (1.0 - deltaY * 0.04)))
     }
 
+    var effectiveYaw: Float { yaw + parallaxYawOffset }
+    var effectivePitch: Float { max(-1.15, min(1.15, pitch + parallaxPitchOffset)) }
+
     var eyePosition: SIMD3<Float> {
-        let cosPitch = cos(pitch)
-        let x = target.x + distance * cosPitch * sin(yaw)
-        let y = target.y + distance * sin(pitch)
-        let z = target.z + distance * cosPitch * cos(yaw)
+        let effPitch = effectivePitch
+        let effYaw = effectiveYaw
+        let cosPitch = cos(effPitch)
+        let x = target.x + distance * cosPitch * sin(effYaw)
+        let y = target.y + distance * sin(effPitch)
+        let z = target.z + distance * cosPitch * cos(effYaw)
         return SIMD3<Float>(x, y, z)
     }
 

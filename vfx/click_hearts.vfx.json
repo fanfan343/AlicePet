@@ -1,0 +1,257 @@
+{
+  "format": "maneki-vfx/0",
+  "name": "click_hearts",
+  "space": "3d",
+  "duration": 0.95,
+  "loop": false,
+  "comment": "Soft glowing orbs drifting upward with a dreamy shimmer, ideal for head-pat. Three orbs rise and sway, two tiny gold motes orbit them, and a sprinkle of 4-point sparkles twinkles out.",
+  "palette": {
+    "core": "#fff4fa",
+    "pink": "#ffb3d1",
+    "rose": "#ff8fbe",
+    "lavender": "#cfa8ff",
+    "gold": "#ffe4a3"
+  },
+  "layers": [
+    {
+      "id": "heart_orbs",
+      "type": "burst",
+      "role": "core",
+      "count": 3,
+      "seed": 61,
+      "emit_shape": "point",
+      "direction": [
+        0,
+        1,
+        0
+      ],
+      "spread": 0.899,
+      "speed": [
+        0.093,
+        0.2325
+      ],
+      "drag": 0.9,
+      "gravity": -0.1,
+      "sway": 0.035,
+      "sway_rate": [
+        0.35,
+        0.7
+      ],
+      "lifetime": [
+        0.72,
+        0.92
+      ],
+      "size": [
+        0.0836,
+        0.1232
+      ],
+      "aspect": [
+        1.0,
+        1.0
+      ],
+      "size_over_life": [
+        [
+          0,
+          0.35
+        ],
+        [
+          0.25,
+          1.0
+        ],
+        [
+          1,
+          0.3
+        ]
+      ],
+      "alpha_over_life": [
+        [
+          0,
+          0
+        ],
+        [
+          0.1,
+          0.95
+        ],
+        [
+          0.7,
+          0.85
+        ],
+        [
+          1,
+          0
+        ]
+      ],
+      "flicker": 0.1,
+      "shape": "dot",
+      "color": [
+        [
+          0,
+          "$core"
+        ],
+        [
+          0.35,
+          "$pink"
+        ],
+        [
+          1,
+          "$lavender"
+        ]
+      ],
+      "emission": 2.2
+    },
+    {
+      "id": "heart_gold_motes",
+      "type": "burst",
+      "role": "accent",
+      "start": 0.06,
+      "count": 2,
+      "seed": 77,
+      "emit_shape": "point",
+      "direction": [
+        0,
+        1,
+        0
+      ],
+      "spread": 1.1238,
+      "speed": [
+        0.0465,
+        0.1085
+      ],
+      "orbit": [
+        55,
+        95
+      ],
+      "gravity": -0.06,
+      "lifetime": [
+        0.7,
+        0.9
+      ],
+      "size": [
+        0.0352,
+        0.0572
+      ],
+      "size_over_life": [
+        [
+          0,
+          0.4
+        ],
+        [
+          0.3,
+          1.0
+        ],
+        [
+          1,
+          0.2
+        ]
+      ],
+      "alpha_over_life": [
+        [
+          0,
+          0
+        ],
+        [
+          0.15,
+          0.9
+        ],
+        [
+          0.75,
+          0.7
+        ],
+        [
+          1,
+          0
+        ]
+      ],
+      "flicker": 0.3,
+      "shape": "dot",
+      "color": "$gold",
+      "emission": 2.6
+    },
+    {
+      "id": "heart_shimmer",
+      "type": "burst",
+      "role": "sparks",
+      "count": 16,
+      "seed": 93,
+      "emit_shape": "point",
+      "direction": [
+        0,
+        1,
+        0
+      ],
+      "spread": 1.9104,
+      "speed": [
+        0.124,
+        0.465
+      ],
+      "drag": 1.4,
+      "gravity": -0.04,
+      "sway": 0.02,
+      "sway_rate": [
+        0.3,
+        0.6
+      ],
+      "lifetime": [
+        0.4,
+        0.7
+      ],
+      "size": [
+        0.011,
+        0.0264
+      ],
+      "size_over_life": [
+        [
+          0,
+          0.3
+        ],
+        [
+          0.35,
+          1.0
+        ],
+        [
+          1,
+          0.15
+        ]
+      ],
+      "alpha_over_life": [
+        [
+          0,
+          0
+        ],
+        [
+          0.2,
+          0.9
+        ],
+        [
+          0.65,
+          0.7
+        ],
+        [
+          1,
+          0
+        ]
+      ],
+      "flicker": 0.65,
+      "spin": [
+        -90,
+        90
+      ],
+      "shape": "star",
+      "color": [
+        [
+          0,
+          "$core"
+        ],
+        [
+          0.5,
+          "$gold"
+        ],
+        [
+          1,
+          "$pink"
+        ]
+      ],
+      "emission": 2.4
+    }
+  ]
+}

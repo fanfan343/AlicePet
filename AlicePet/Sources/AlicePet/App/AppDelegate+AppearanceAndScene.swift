@@ -74,6 +74,50 @@ extension AppDelegate {
         refreshMenus()
     }
 
+    @objc func selectPhotographyPreset(_ sender: NSMenuItem) {
+        guard let raw = sender.representedObject as? String,
+              let preset = PhotographyPreset(rawValue: raw) else { return }
+        UserDefaults.standard.set(preset.rawValue, forKey: photographyPresetKey)
+        controller.setPhotographyPreset(preset)
+        refreshMenus()
+    }
+
+    @objc func selectCustomLUT(_ sender: NSMenuItem) {
+        if let path = sender.representedObject as? String, !path.isEmpty {
+            _ = controller.setCustomLUT(url: URL(fileURLWithPath: path))
+        } else {
+            _ = controller.setCustomLUT(url: nil)
+        }
+        refreshMenus()
+    }
+
+    @objc func toggleHeadTrackedParallax() {
+        if controller.headParallaxActive {
+            controller.stopHeadParallax()
+        } else {
+            _ = controller.startHeadParallax()
+        }
+        refreshMenus()
+    }
+
+    @objc func recenterHeadTrackedParallax() {
+        controller.headParallaxTracker.recenter()
+    }
+
+    @objc func selectManekiVFX(_ sender: NSMenuItem) {
+        if let path = sender.representedObject as? String, !path.isEmpty {
+            do {
+                _ = try controller.manekiVFXRenderer.loadEffect(from: URL(fileURLWithPath: path))
+                controller.notifyUserInteraction()
+            } catch {
+                AppLogger.shared.error("ManekiVFX", "Failed to load VFX: \(error.localizedDescription)")
+            }
+        } else {
+            controller.manekiVFXRenderer.clear()
+        }
+        refreshMenus()
+    }
+
     @objc func selectPresetMood(_ sender: NSMenuItem) {
         guard let raw = sender.representedObject as? String else { return }
         if raw == "__neutral__" {
@@ -116,6 +160,13 @@ extension AppDelegate {
 
     @objc func toggleAutoBlink() {
         controller.autoBlinkEnabled.toggle()
+        refreshMenus()
+    }
+
+    @objc func toggleAdaptiveFramePacing() {
+        let next: FramePacingMode = (controller.framePacingMode == .adaptive) ? .fixed60 : .adaptive
+        controller.framePacingMode = next
+        UserDefaults.standard.set(next.rawValue, forKey: framePacingModeKey)
         refreshMenus()
     }
 
@@ -299,6 +350,7 @@ extension AppDelegate {
         if preferCoreML {
             sceneBuildInProgress = true
             refreshMenus()
+            controller.isCoreMLRoomBuilding = true
             AppLogger.shared.info("PictureWorld", "Building room natively via Core ML from '\(url.lastPathComponent)' -> scenes/\(slug)")
             DispatchQueue.global(qos: .userInitiated).async {
                 do {
@@ -308,6 +360,7 @@ extension AppDelegate {
                         displayName: url.deletingPathExtension().lastPathComponent
                     )
                     DispatchQueue.main.async {
+                        self.controller.isCoreMLRoomBuilding = false
                         self.sceneBuildInProgress = false
                         self.refreshMenus()
                         AppLogger.shared.info(
@@ -327,6 +380,7 @@ extension AppDelegate {
                     }
                 } catch {
                     DispatchQueue.main.async {
+                        self.controller.isCoreMLRoomBuilding = false
                         self.sceneBuildInProgress = false
                         self.refreshMenus()
                         self.presentSceneBuildFailure("Core ML 建房失败：\(error.localizedDescription)")

@@ -1,0 +1,4 @@
+The example `.vfx.json` files in this directory (`dust_motes_3d.vfx.json`, `fireflies_3d.vfx.json`,
+`heal_aura_3d.vfx.json`, `hit_spark_2d.vfx.json`, `petals_2d.vfx.json`) are sourced from
+`francosae/maneki-vfx` (https://github.com/francosae/maneki-vfx), copyright Pluh Inc.,
+licensed under the MIT License.

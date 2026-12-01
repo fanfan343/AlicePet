@@ -56,6 +56,8 @@ final class PictureWorldRenderer {
     }
     private var bgTexture: MTLTexture?
     private var depthTexture: MTLTexture?
+    /// Auto-extracted room color palette (sky/ground/key) for photography ambient harmonization.
+    private(set) var environmentPalette: EnvironmentColorPalette?
     /// CPU-side metric depth for O(1) occlusion & ray unprojection queries.
     private var baseDepthMeters: [Float] = []
     private var gaussianDepthMeters: [Float] = []
@@ -224,7 +226,7 @@ final class PictureWorldRenderer {
         let jsonData = try Data(contentsOf: jsonURL)
         let cfg = try JSONDecoder().decode(PictureWorldSceneConfig.self, from: jsonData)
 
-        let bgTex = try loadBGRA8Texture(from: bgURL)
+        let (bgTex, palette) = try loadBGRA8Texture(from: bgURL)
         let (depthTex, depthCPU) = try loadDepthFloat32Texture(from: depthURL, width: cfg.depthWidth, height: cfg.depthHeight)
 
         self._gaussianRenderer?.unload()
@@ -235,6 +237,7 @@ final class PictureWorldRenderer {
         self.baseRoomGrid = cfg.walkableGrid.map { WalkableGrid.ParsedGrid(grid: $0) }
         self.gaussianRoomGrid = nil
         self.bgTexture = bgTex
+        self.environmentPalette = palette
         self.depthTexture = depthTex
         self.baseDepthMeters = depthCPU
         self.gaussianDepthMeters.removeAll(keepingCapacity: false)
@@ -271,6 +274,7 @@ final class PictureWorldRenderer {
         self.baseRoomGrid = nil
         self.gaussianRoomGrid = nil
         self.bgTexture = nil
+        self.environmentPalette = nil
         self.depthTexture = nil
         self.baseDepthMeters.removeAll(keepingCapacity: false)
         self.gaussianDepthMeters.removeAll(keepingCapacity: false)
@@ -293,6 +297,7 @@ final class PictureWorldRenderer {
         baseRoomGrid = nil
         gaussianRoomGrid = nil
         bgTexture = nil
+        environmentPalette = nil
         depthTexture = nil
         baseDepthMeters.removeAll(keepingCapacity: false)
         gaussianDepthMeters.removeAll(keepingCapacity: false)
@@ -321,6 +326,47 @@ final class PictureWorldRenderer {
         canvasPanUV.x -= (deltaX / Float(viewportSize.width)) * uvScale.x
         canvasPanUV.y -= (deltaY / Float(viewportSize.height)) * uvScale.y
         clampCanvasPan(viewportAspect: aspect)
+    }
+
+    /// Current canvas pan in image UV space (read-only mirror for C8 soft focus easing).
+    var currentCanvasPanUV: SIMD2<Float> { canvasPanUV }
+
+    /// Applies a C8 soft-focus canvas target (zoom clamped to `1.0...3.0`, pan clamped inside photo).
+    func setCanvasFocus(zoom: Float, panUV: SIMD2<Float>, viewportAspect: Float) {
+        guard isActive else { return }
+        canvasZoom = min(max(zoom, 1.0), 3.0)
+        canvasPanUV = panUV
+        clampCanvasPan(viewportAspect: viewportAspect)
+    }
+
+    /// Projects a world-space point through the base scene camera into normalized `[0, 1]` image UV.
+    /// Returns `nil` when the point lies behind the camera.
+    func projectWorldPointToImageUV(_ worldPoint: SIMD3<Float>) -> SIMD2<Float>? {
+        guard let cfg = config else { return nil }
+        let eye = cfg.camPos
+        let fwd = simd_normalize(cfg.camTarget - eye)
+        let right = simd_normalize(simd_cross(fwd, cfg.camUp))
+        let up = simd_normalize(simd_cross(right, fwd))
+
+        let rel = worldPoint - eye
+        let depth = simd_dot(rel, fwd)
+        guard depth > 0.0001 else { return nil }
+
+        let imgTanHalfY = tan((cfg.fovYDegrees * .pi / 180.0) * 0.5)
+        let imgAspect = Float(cfg.imageWidth) / max(Float(cfg.imageHeight), 1.0)
+        let imgTanHalfX = imgTanHalfY * imgAspect
+
+        let u = (simd_dot(rel, right) / (depth * max(imgTanHalfX, 1e-5)) + 1.0) * 0.5
+        let v = (1.0 - simd_dot(rel, up) / (depth * max(imgTanHalfY, 1e-5))) * 0.5
+        return SIMD2<Float>(u, v)
+    }
+
+    /// Resets only the 2D photo framing (zoom / pan / 3DGS parallax) and leaves the avatar where
+    /// she stands, so an autonomous walk-home can play instead of a teleport.
+    func resetCanvasViewOnly() {
+        canvasZoom = 1.0
+        canvasPanUV = .zero
+        _gaussianRenderer?.resetParallax()
     }
 
     func resetCanvasAndAvatarToOrigin() {
@@ -499,13 +545,23 @@ final class PictureWorldRenderer {
         encoder.endEncoding()
     }
 
+    func activeCameraPose() -> (eye: SIMD3<Float>, target: SIMD3<Float>, nearZ: Float, farZ: Float)? {
+        guard let cfg = config else { return nil }
+        if let gs = _gaussianRenderer, gs.isActive {
+            let pose = gs.parallaxCameraPose(baseConfig: cfg)
+            return (pose.eye, pose.target, cfg.nearZ, cfg.farZ)
+        }
+        return (cfg.camPos, cfg.camTarget, cfg.nearZ, cfg.farZ)
+    }
+
     // MARK: - Texture Loaders
 
-    private func loadBGRA8Texture(from url: URL) throws -> MTLTexture {
+    private func loadBGRA8Texture(from url: URL) throws -> (MTLTexture, EnvironmentColorPalette?) {
         guard let nsImage = NSImage(contentsOf: url),
               let cgImage = nsImage.cgImage(forProposedRect: nil, context: nil, hints: nil) else {
             throw NSError(domain: "AlicePet.PictureWorld", code: 10, userInfo: [NSLocalizedDescriptionKey: "Failed to decode \(url.path)"])
         }
+        let palette = EnvironmentColorPalette.extract(from: cgImage)
         let width = cgImage.width
         let height = cgImage.height
         let bytesPerRow = width * 4
@@ -533,7 +589,7 @@ final class PictureWorldRenderer {
             guard let ptr = buf.baseAddress else { return }
             tex.replace(region: MTLRegionMake2D(0, 0, width, height), mipmapLevel: 0, withBytes: ptr, bytesPerRow: bytesPerRow)
         }
-        return tex
+        return (tex, palette)
     }
 
     private func loadDepthFloat32Texture(from url: URL, width: Int, height: Int) throws -> (MTLTexture, [Float]) {

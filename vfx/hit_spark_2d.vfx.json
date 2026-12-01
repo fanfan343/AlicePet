@@ -1,0 +1,134 @@
+{
+  "format": "maneki-vfx/0",
+  "name": "hit_spark_2d",
+  "comment": "A heavy hit for a 2D fighter or action game. About one frame of invert, two impact frames, then a 5-frame hit-stop on the full starburst with shake. After the hold the star shrinks in steps, needles fly out, a tilted ring breaks up, sparks and chips scatter, and embers fall to the end.",
+  "space": "2d",
+  "duration": 0.42,
+  "palette": { "core": "#ffffff", "primary": "#ffd447", "secondary": "#ff5a14", "accent": "#fff4b8", "dark": "#1e0500" },
+  "glow": { "intensity": 0.8, "strength": 1.0, "bloom": 0.02, "threshold": 1.0 },
+  "preview": { "extent": 300 },
+  "events": [
+    { "type": "cue", "at": 0.0, "name": "hit" },
+    { "type": "hit_stop", "at": 0.066, "duration": 0.08 },
+    { "type": "shake", "at": 0.066, "duration": 0.3, "amplitude": 14, "frequency": 30 }
+  ],
+  "layers": [
+    {
+      "id": "shock", "type": "distortion", "role": "distortion", "start": 0.067, "life": 0.3,
+      "size": { "curve": [[0, 120], [1, 760]], "ease": "expo_out" },
+      "amount": { "curve": [[0, 0.05], [1, 0.0]] },
+      "material": {
+        "nodes": [ { "id": "band", "op": "shape", "shape": "ring", "radius": 0.8, "thickness": 0.18, "softness": 0.1 } ],
+        "alpha": "band"
+      }
+    },
+    {
+      "id": "embers", "type": "burst", "role": "sparks", "start": 0.067, "count": 14, "emit_shape": "sphere", "emit_size": [40, 0, 0],
+      "comment": "The tail: they keep their size and fade only at the very end, so the last frames still show something.",
+      "speed": [120, 420], "drag": 3.5, "gravity": 260, "radial": 1, "lifetime": [0.3, 0.42], "size": [8, 13],
+      "shape": "dot", "flicker": 0.5, "size_over_life": [[0, 1], [0.7, 0.9], [1, 0.4]], "alpha_over_life": [[0, 1], [0.75, 0.9], [1, 0]],
+      "color": [[0, "$accent"], [0.4, "$primary"], [1, "$secondary"]], "emission": 3.0
+    },
+    {
+      "id": "ring", "type": "mesh_shell", "role": "core", "start": 0.067, "life": 0.24, "rotation": -20,
+      "comment": "A ring squashed to an ellipse reads as a shockwave seen at an angle. Noise erosion breaks it into dashes as it grows.",
+      "mesh": { "shape": "ring", "inner": 0.86, "outer": 1.0, "segments": 96 },
+      "scale": { "curve": [[0, [70, 30]], [1, [330, 140]]], "ease": "expo_out" },
+      "material": {
+        "nodes": [
+          { "id": "band", "op": "mask", "axis": "v", "start": { "curve": [[0, 0.35], [1, 0.92]], "ease": "out" }, "end": 1.01, "feather_start": 0.03, "feather_end": 0.03 },
+          { "id": "breaks", "op": "noise", "scale": [28, 1], "octaves": 2, "seed": 5 },
+          { "id": "dashes", "op": "math", "fn": "multiply", "a": "band", "b": "breaks" },
+          { "id": "a", "op": "erode", "in": "dashes", "amount": { "curve": [[0, 0.0], [0.3, 0.15], [1, 0.75]] }, "softness": 0.05 }
+        ],
+        "color": { "curve": [[0, "$core"], [0.25, "$accent"], [0.6, "$primary"], [1, "$secondary"]] },
+        "alpha": "a",
+        "emission": { "curve": [[0, 3.0], [1, 1.3]] }
+      }
+    },
+    {
+      "id": "needles", "type": "sprite", "role": "core", "start": 0.067, "life": 0.17, "rotation": 4,
+      "comment": "Rays whose inner ends are cut away faster than they grow: thin needles that leave the center right after the hold. Needles, sparks and chips start just after the hit_stop (0.067), so the frozen frame shows only the starburst.",
+      "size": { "curve": [[0, 360], [1, 720]], "ease": "expo_out" },
+      "material": {
+        "nodes": [
+          { "id": "rays", "op": "shape", "shape": "rays", "points": 14, "radius": 1.0, "thickness": { "curve": [[0, 0.2], [1, 0.07]] }, "softness": 0.01, "seed": 3 },
+          { "id": "hollow", "op": "mask", "axis": "radial", "start": { "curve": [[0, 0.3], [1, 0.85]], "ease": "out" }, "end": 1.2, "feather_start": 0.2, "feather_end": 0.01 },
+          { "id": "a", "op": "math", "fn": "multiply", "a": "rays", "b": "hollow" },
+          { "id": "p", "op": "polar" },
+          { "id": "ramp", "op": "gradient_map", "in": "p.y", "gradient": [[0.0, "$core"], [0.5, "$core"], [0.75, "$accent"], [1.0, "$primary"]] }
+        ],
+        "color": "ramp",
+        "alpha": "a",
+        "emission": { "curve": [[0, 2.4], [1, 1.5]] }
+      }
+    },
+    {
+      "id": "burst", "type": "sprite", "role": "core", "start": 0.0, "life": 0.13, "rotation": 8,
+      "comment": "The starburst: two true stars of different point counts and sizes, warped a little by noise so the spikes are uneven. Only the very center is white, so the spikes keep their color.",
+      "size": { "curve": [[0, 400, "hold"], [0.4, 430, "hold"], [0.55, 330, "hold"], [0.7, 230, "hold"], [0.85, 130]] },
+      "material": {
+        "nodes": [
+          { "id": "wob", "op": "noise", "scale": [3, 3], "octaves": 2, "seed": 2 },
+          { "id": "jag", "op": "distort", "by": "wob", "amount": 0.08 },
+          { "id": "big", "op": "shape", "uv": "jag", "shape": "star", "points": 9, "radius": 1.0, "thickness": { "curve": [[0, 0.24, "hold"], [0.55, 0.18, "hold"], [0.7, 0.12]] }, "softness": 0.01 },
+          { "id": "turn", "op": "uv_transform", "uv": "jag", "rotate": 21 },
+          { "id": "small", "op": "shape", "uv": "turn", "shape": "star", "points": 7, "radius": 0.66, "thickness": 0.32, "softness": 0.01 },
+          { "id": "all", "op": "math", "fn": "max", "a": "big", "b": "small" },
+          { "id": "p", "op": "polar" },
+          { "id": "ramp", "op": "gradient_map", "in": "p.y", "gradient": [[0.0, "$core"], [0.1, "$core"], [0.2, "$accent"], [0.38, "$primary"], [0.7, "$secondary"], [1.0, "$secondary"]] }
+        ],
+        "color": "ramp",
+        "alpha": "all",
+        "emission": 1.05
+      }
+    },
+    {
+      "id": "flare", "type": "sprite", "role": "glow", "start": 0.0, "life": 0.13, "rotation": -12,
+      "comment": "A thin 4-point star squashed so one arm pair is longer: the cross glint through the hit.",
+      "size": { "curve": [[0, 640, "hold"], [0.4, 700, "hold"], [0.55, 480, "hold"], [0.7, 300, "hold"], [0.85, 160]] },
+      "material": {
+        "nodes": [
+          { "id": "squash", "op": "uv_transform", "scale": [1.0, 1.5], "rotate": 90 },
+          { "id": "cross", "op": "shape", "uv": "squash", "shape": "star", "points": 4, "radius": 1.0, "thickness": 0.06, "softness": 0.008 },
+          { "id": "p", "op": "polar" },
+          { "id": "ramp", "op": "gradient_map", "in": "p.y", "gradient": [[0.0, "$core"], [0.4, "$core"], [0.7, "$accent"], [1.0, "$primary"]] }
+        ],
+        "color": "ramp",
+        "alpha": "cross",
+        "emission": 1.7
+      }
+    },
+    {
+      "id": "core", "type": "sprite", "role": "core", "start": 0.0, "life": 0.16,
+      "size": { "curve": [[0, 90], [1, 60]], "ease": "out" },
+      "opacity": { "curve": [[0, 1], [1, 0]], "ease": "in" },
+      "material": {
+        "nodes": [ { "id": "g", "op": "shape", "shape": "glow", "radius": 1.0, "thickness": 0.5 } ],
+        "color": "$core",
+        "alpha": "g",
+        "emission": 1.4
+      }
+    },
+    {
+      "id": "sparks", "type": "burst", "role": "sparks", "start": 0.067, "count": 32, "speed": [800, 2200], "drag": 6, "gravity": 800,
+      "lifetime": [0.2, 0.38], "size": [10, 17], "stretch": 0.06, "shape": "spark",
+      "color": [[0, "$core"], [0.25, "$accent"], [0.55, "$primary"], [1, "$secondary"]], "emission": 3.0
+    },
+    {
+      "id": "chips", "type": "burst", "role": "debris", "start": 0.067, "count": 9, "speed": [300, 700], "drag": 3, "gravity": 1300,
+      "direction": [0, -1, 0], "spread": 0.7, "lifetime": [0.25, 0.36], "size": [12, 18], "shape": "diamond", "spin": [-720, 720],
+      "size_over_life": [[0, 1], [0.7, 0.8], [1, 0.3]],
+      "color": [[0, "$accent"], [0.5, "$primary"], [1, "$secondary"]], "emission": 2.2
+    },
+    {
+      "id": "flash_invert", "type": "screen_flash", "role": "flash", "start": 0.0, "life": 0.017, "mode": "invert",
+      "comment": "First the negative, for one frame (0.017 s). Flashes keep the smooth clock under stepped styles, so 1-3 frame beats survive."
+    },
+    {
+      "id": "flash_impact", "type": "screen_flash", "role": "flash", "start": 0.018, "life": 0.047, "mode": "impact",
+      "comment": "Then the two-tone impact frame with speed lines. It ends before the hit_stop at 0.066, so the hold shows the normal picture.",
+      "color": "$core", "color_dark": "$dark", "threshold": 0.3, "lines": 0.7
+    }
+  ]
+}

@@ -26,6 +26,14 @@ final class AvatarBodyFacade {
         controller?.isPictureWorldActive ?? false
     }
 
+    /// JSON-ready frame-pacing / GPU / memory snapshot for `GET /perf`.
+    func performancePayload() -> [String: Any] {
+        guard let controller else {
+            return ["ok": false, "error": "Controller unavailable"]
+        }
+        return controller.performanceProfiler.jsonPayload()
+    }
+
     func statePayload() -> [String: Any] {
         guard let controller else {
             return ["ok": false, "error": "Controller unavailable"]
@@ -62,6 +70,17 @@ final class AvatarBodyFacade {
             "anchors": anchors,
             "availableScenes": scenes,
         ]
+    }
+
+    /// `POST /reload` — hot-reloads `profiles/*.json`, `animations.json`, expression recipes & the
+    /// VFX material cache so config/pose/VFX tuning never needs a Swift rebuild.
+    func reloadRuntimeConfigs() -> CommandResponse {
+        guard let controller else {
+            return (500, ["ok": false, "error": "Controller unavailable"], "no_controller")
+        }
+        let summary = controller.reloadRuntimeConfigs()
+        notifyUIChanged()
+        return (200, ["ok": true, "summary": summary], summary)
     }
 
     func observe(outputPath: String?) async -> CommandResponse {
@@ -116,6 +135,8 @@ final class AvatarBodyFacade {
             if expression == nil {
                 controller.setPresetMood(controller.emotionStateMachine.recommendedVRMExpression)
             }
+            // Push the fresh mood into any live Audio2Face-3D speech stream immediately.
+            controller.syncEmotionToAudioFaceIfNeeded()
             applied.append("emotion=\(snap.dominantEmotion)(\(snap.dominantIntensity))")
         }
         if let expression {
@@ -132,7 +153,13 @@ final class AvatarBodyFacade {
         return (200, ["ok": true, "applied": applied, "emotion": emoDict], applied.joined(separator: " "))
     }
 
-    func controlArdy(action: String, prompt: String?, cfg: Double?) -> CommandResponse {
+    func controlArdy(
+        action: String,
+        prompt: String?,
+        cfg: Double?,
+        lifecycle: String? = nil,
+        duration: TimeInterval? = nil
+    ) -> CommandResponse {
         guard let controller else {
             return (500, ["ok": false, "error": "Controller unavailable"], "no_controller")
         }
@@ -142,22 +169,99 @@ final class AvatarBodyFacade {
             return (200, ["ok": true, "ardyActive": false], "ardy=stop")
         }
         let weight = cfg ?? controller.localArdyService.cfgWeight
-        if controller.sceneActionController.phase != .idle {
+        let cleanedPrompt = prompt?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        let mode = (lifecycle ?? (action == "posture" ? "sustained" : (duration != nil ? "oneshot" : "sustained"))).lowercased()
+        let isOneShotPerformance = mode == "oneshot" || action == "oneshot" || action == "perform"
+        // One-shot upper-body performances must not force her to stand up from a chair/sofa.
+        if !isOneShotPerformance, controller.sceneActionController.phase != .idle {
             controller.standUpFromSceneSeat(stopArdy: false)
         }
-        if let prompt = prompt?.trimmingCharacters(in: .whitespacesAndNewlines), !prompt.isEmpty {
-            controller.localArdyService.sendLivePrompt(prompt, cfg: weight)
-        }
-        var started = controller.localArdyActive
-        if !started {
-            started = controller.startArdyMotionTest()
+        let started: Bool
+        if isOneShotPerformance {
+            let dur = duration ?? 3.5
+            started = controller.performArdyAction(prompt: cleanedPrompt, duration: dur, cfg: weight)
+        } else if !cleanedPrompt.isEmpty {
+            started = controller.setArdyPosture(prompt: cleanedPrompt, cfg: weight)
+        } else {
+            started = controller.localArdyActive || controller.startArdyMotionTest()
         }
         notifyUIChanged()
         return (
             started ? 200 : 500,
-            ["ok": started, "ardyActive": started, "prompt": controller.localArdyService.currentPrompt],
-            "ardy=\(action) ok=\(started)"
+            [
+                "ok": started,
+                "ardyActive": started,
+                "lifecycle": mode,
+                "prompt": controller.localArdyService.currentPrompt,
+            ],
+            "ardy=\(action)(\(mode)) ok=\(started)"
         )
+    }
+
+    func controlVFX(
+        action: String,
+        effect: String?,
+        anchor: String?,
+        ttl: Float?,
+        scale: Float?,
+        color: String?,
+        intensity: Float?
+    ) -> CommandResponse {
+        guard let controller else {
+            return (500, ["ok": false, "error": "Controller unavailable"], "no_controller")
+        }
+        switch action.lowercased() {
+        case "clear", "stop":
+            controller.manekiVFXRenderer.clear()
+            controller.photographyPostProcessor.rimAuraLease.clear()
+            notifyUIChanged()
+            return (200, ["ok": true, "activeEffects": []], "vfx=clear")
+
+        case "rim_aura", "aura":
+            let colorName = color ?? "sakura"
+            let strength = intensity ?? 0.85
+            let dur = ttl ?? 4.0
+            controller.triggerModelRimAura(colorName: colorName, intensity: strength, ttl: dur)
+            notifyUIChanged()
+            return (200, ["ok": true, "rimAura": colorName, "ttl": dur], "vfx=rim_aura(\(colorName))")
+
+        default:
+            guard let effectName = effect, let url = ManekiVFXRenderer.resolveEffectURL(named: effectName) else {
+                let avail = ManekiVFXRenderer.discoverEffects().map { $0.deletingPathExtension().deletingPathExtension().lastPathComponent }
+                return (400, ["ok": false, "error": "Unknown VFX effect", "available": avail], "vfx_not_found")
+            }
+            let boneAnchor = anchor.flatMap { BodyBoneAnchor(rawValue: $0) } ?? .world
+            do {
+                let summary = try controller.manekiVFXRenderer.spawnEffect(
+                    from: url,
+                    anchor: boneAnchor,
+                    ttl: ttl,
+                    scale: scale ?? 1.0,
+                    replaceExisting: false
+                )
+                controller.notifyUserInteraction()
+                notifyUIChanged()
+                return (200, ["ok": true, "summary": summary, "activeEffects": controller.manekiVFXRenderer.activeEffectNames], "vfx=spawn(\(effectName)@\(boneAnchor.rawValue))")
+            } catch {
+                return (400, ["ok": false, "error": error.localizedDescription], "vfx_spawn_failed")
+            }
+        }
+    }
+
+    func controlCameraFocus(anchor: String?, distance: Float?, ttl: TimeInterval?, reset: Bool) -> CommandResponse {
+        guard let controller else {
+            return (500, ["ok": false, "error": "Controller unavailable"], "no_controller")
+        }
+        if reset {
+            controller.cameraFocusController.releaseToSaved()
+            notifyUIChanged()
+            return (200, ["ok": true, "focus": "released"], "camera_focus=reset")
+        }
+        guard let anchor, let boneAnchor = BodyBoneAnchor(rawValue: anchor) else {
+            return (400, ["ok": false, "error": "Invalid anchor (use head/rightHand/leftHand/chest/feet/world)"], "invalid_anchor")
+        }
+        controller.focusCamera(anchor: boneAnchor, distance: distance, ttl: ttl)
+        return (200, ["ok": true, "anchor": boneAnchor.rawValue], "camera_focus=\(boneAnchor.rawValue)")
     }
 
     func controlVRMA(action: String, path: String?, loop: Bool, speed: Float) -> CommandResponse {

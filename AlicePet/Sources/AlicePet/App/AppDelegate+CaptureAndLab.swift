@@ -105,6 +105,12 @@ extension AppDelegate {
         NSWorkspace.shared.activateFileViewerSelecting([AppLogger.shared.logFileURL])
     }
 
+    @objc func triggerInteractiveFeasibilityDemo(_ sender: NSMenuItem) {
+        controller.runInteractiveFeasibilityDemo(sender.tag)
+        updateStatusBarTitle()
+        refreshMenus()
+    }
+
     @objc func openLabArdyPanel() {
         if ardyLabPanel == nil {
             let panel = ArdyLabPanel(
@@ -148,6 +154,21 @@ extension AppDelegate {
             status: controller.localArdyService.lastStatusLine
         )
         ardyLabPanel?.show()
+    }
+
+    @objc func togglePerformanceMonitorPanel() {
+        if performanceMonitorPanel == nil {
+            let panel = PerformanceMonitorPanel(
+                provider: { [weak self] in
+                    self?.controller.performanceProfiler.formattedHUDText() ?? ""
+                },
+                onVisibilityChanged: { [weak self] in
+                    self?.refreshMenus()
+                }
+            )
+            performanceMonitorPanel = panel
+        }
+        performanceMonitorPanel?.toggle()
     }
 
     @objc func openLabLipSyncTuningPanel() {

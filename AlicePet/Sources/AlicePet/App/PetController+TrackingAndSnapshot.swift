@@ -37,6 +37,9 @@ extension PetController {
 
     @discardableResult
     func startLocalMotionCapture(port: UInt16 = VMCTrackingController.defaultPort) -> Bool {
+        if headParallaxTracker.isRunning {
+            headParallaxTracker.stop()
+        }
         if !vmcActive || vmcController.port != port {
             guard startVMC(port: port) else { return false }
         } else {
@@ -51,6 +54,21 @@ extension PetController {
 
     func stopLocalMotionCapture() {
         stopVMC()
+    }
+
+    @discardableResult
+    func startHeadParallax() -> Bool {
+        if localMotionService.isRunning {
+            stopLocalMotionCapture()
+        }
+        return headParallaxTracker.start(cameraUniqueID: localMotionService.selectedCameraUniqueID)
+    }
+
+    func stopHeadParallax() {
+        headParallaxTracker.stop()
+        camera.parallaxYawOffset = 0
+        camera.parallaxPitchOffset = 0
+        pictureWorldRenderer.gaussianRendererIfLoaded?.headParallaxOffset = .zero
     }
 
     @discardableResult
@@ -93,8 +111,94 @@ extension PetController {
     }
 
     func stopArdyMotionTest() {
+        ardyLeaseController.reset()
         localArdyService.stop()
         animationMixer.ardyChannel.stop()
+    }
+
+    @discardableResult
+    func performArdyAction(prompt: String, duration: TimeInterval = 3.5, cfg: Double? = nil) -> Bool {
+        let resolved = ardyLeaseController.performAction(prompt, duration: duration)
+        if localArdyActive {
+            localArdyService.sendLivePrompt(resolved, cfg: cfg)
+            return true
+        }
+        localArdyService.currentPrompt = resolved
+        if let cfg { localArdyService.cfgWeight = cfg }
+        return startArdyMotionTest()
+    }
+
+    @discardableResult
+    func setArdyPosture(prompt: String, cfg: Double? = nil) -> Bool {
+        let resolved = ardyLeaseController.setPosture(prompt)
+        if localArdyActive {
+            localArdyService.sendLivePrompt(resolved, cfg: cfg)
+            return true
+        }
+        localArdyService.currentPrompt = resolved
+        if let cfg { localArdyService.cfgWeight = cfg }
+        return startArdyMotionTest()
+    }
+
+    func focusCamera(anchor: BodyBoneAnchor, distance: Float? = nil, ttl: TimeInterval? = 5.0) {
+        if anchor == .world && distance == nil {
+            cameraFocusController.releaseToSaved()
+        } else {
+            cameraFocusController.focus(anchor: anchor, distance: distance, ttl: ttl, currentCamera: camera)
+        }
+        notifyUserInteraction()
+    }
+
+    func triggerModelRimAura(colorName: String, intensity: Float = 0.85, ttl: Float = 4.0) {
+        let rgb = ModelRimAuraLease.colorFromName(colorName)
+        photographyPostProcessor.rimAuraLease.trigger(color: rgb, intensity: intensity, ttl: ttl)
+        notifyUserInteraction()
+    }
+
+    func clearInteractiveEffectsAndFocus() {
+        manekiVFXRenderer.clear()
+        photographyPostProcessor.rimAuraLease.clear()
+        cameraFocusController.releaseToSaved()
+        notifyUserInteraction()
+    }
+
+    /// One-click feasibility showcase simulating future LLM multimodal orchestration:
+    /// 1 = Hand gift VFX on rightHand + C8 camera focus to hand + ARDY One-Shot wave (auto-returns to ARDY Idle)
+    /// 2 = ARDY One-Shot happy spin + V1 full-body sakura silhouette rim aura
+    /// 3 = Composite: C8 close-up face focus + rightHand gift + soft cyan rim aura + gentle ARDY gesture
+    func runInteractiveFeasibilityDemo(_ demoId: Int) {
+        switch demoId {
+        case 1:
+            if let giftURL = ManekiVFXRenderer.resolveEffectURL(named: "hand_gift_3d") {
+                _ = try? manekiVFXRenderer.spawnEffect(from: giftURL, anchor: .rightHand, ttl: 5.5, scale: 1.0, replaceExisting: true)
+            }
+            focusCamera(anchor: .rightHand, distance: 0.95, ttl: 4.8)
+            _ = performArdyAction(
+                prompt: "a petite gentle young girl holds up her right hand to show a small glowing gift happily",
+                duration: 4.0
+            )
+            AppLogger.shared.info("Demo", "Started Feasibility Demo 1: Hand Gift VFX (rightHand) + C8 Camera Focus + ARDY One-Shot")
+        case 2:
+            triggerModelRimAura(colorName: "sakura", intensity: 0.95, ttl: 4.5)
+            _ = performArdyAction(
+                prompt: "a petite gentle young girl spins around once happily showing her outfit gracefully",
+                duration: 3.5
+            )
+            AppLogger.shared.info("Demo", "Started Feasibility Demo 2: ARDY One-Shot Spin (auto-return ARDY Idle) + Model Rim Aura")
+        case 3:
+            if let giftURL = ManekiVFXRenderer.resolveEffectURL(named: "hand_gift_3d") {
+                _ = try? manekiVFXRenderer.spawnEffect(from: giftURL, anchor: .rightHand, ttl: 6.0, scale: 0.85, replaceExisting: false)
+            }
+            triggerModelRimAura(colorName: "cyan", intensity: 0.72, ttl: 6.0)
+            focusCamera(anchor: .head, distance: 0.82, ttl: 5.5)
+            _ = performArdyAction(
+                prompt: "a petite gentle young girl leans slightly forward and waves softly while talking warmly",
+                duration: 4.5
+            )
+            AppLogger.shared.info("Demo", "Started Feasibility Demo 3: Composite Face Focus + Hand Gift + Rim Aura + ARDY")
+        default:
+            clearInteractiveEffectsAndFocus()
+        }
     }
 
     var isVRMAActive: Bool { animationMixer.vrmaPlayer.isActive }
@@ -118,6 +222,7 @@ extension PetController {
     }
 
     func stopAllTrackingSync() {
+        headParallaxTracker.stop()
         localMotionService.stopSync()
         localAudioFaceService.stopSync()
         localArdyService.stopSync()
@@ -164,17 +269,38 @@ extension PetController {
         }
 
         let hasOpaqueBG = pictureWorldRenderer.hasOpaqueBackground
+        let usePostProcess = photographyPostProcessor.isActive
+        let drawVFX = manekiVFXRenderer.isActive
         let aspect = Float(width) / Float(height)
-        let rpd = MTLRenderPassDescriptor()
-        rpd.colorAttachments[0].texture = colorTex
-        rpd.colorAttachments[0].loadAction = hasOpaqueBG ? .load : .clear
-        rpd.colorAttachments[0].storeAction = .store
-        rpd.colorAttachments[0].clearColor = MTLClearColor(red: 0, green: 0, blue: 0, alpha: 0)
 
-        rpd.depthAttachment.texture = depthTex
-        rpd.depthAttachment.loadAction = hasOpaqueBG ? .load : .clear
-        rpd.depthAttachment.storeAction = propRenderer.hasActiveProps ? .store : .dontCare
-        rpd.depthAttachment.clearDepth = 1.0
+        let renderColorTex: MTLTexture
+        let renderDepthTex: MTLTexture
+        let rpd: MTLRenderPassDescriptor
+        if usePostProcess,
+           let offDesc = photographyPostProcessor.makeOffscreenRenderPassDescriptor(width: width, height: height, sampleCount: 1),
+           let offColor = offDesc.colorAttachments[0].texture,
+           let offDepth = offDesc.depthAttachment.texture {
+            renderColorTex = offColor
+            renderDepthTex = offDepth
+            rpd = offDesc
+            rpd.colorAttachments[0].loadAction = hasOpaqueBG ? .load : .clear
+            rpd.depthAttachment.loadAction = hasOpaqueBG ? .load : .clear
+            rpd.colorAttachments[0].storeAction = .store
+            rpd.depthAttachment.storeAction = .store
+        } else {
+            renderColorTex = colorTex
+            renderDepthTex = depthTex
+            let directRPD = MTLRenderPassDescriptor()
+            directRPD.colorAttachments[0].texture = colorTex
+            directRPD.colorAttachments[0].loadAction = hasOpaqueBG ? .load : .clear
+            directRPD.colorAttachments[0].storeAction = .store
+            directRPD.colorAttachments[0].clearColor = MTLClearColor(red: 0, green: 0, blue: 0, alpha: 0)
+            directRPD.depthAttachment.texture = depthTex
+            directRPD.depthAttachment.loadAction = hasOpaqueBG ? .load : .clear
+            directRPD.depthAttachment.storeAction = (propRenderer.hasActiveProps || drawVFX) ? .store : .dontCare
+            directRPD.depthAttachment.clearDepth = 1.0
+            rpd = directRPD
+        }
 
         if let pwMats = pictureWorldRenderer.cameraMatrices(viewportAspect: aspect) {
             renderer.projectionMatrix = pwMats.projection
@@ -191,16 +317,19 @@ extension PetController {
         if hasOpaqueBG {
             pictureWorldRenderer.encodePrepass(
                 commandBuffer: commandBuffer,
-                colorTexture: colorTex,
-                depthTexture: depthTex,
+                colorTexture: renderColorTex,
+                depthTexture: renderDepthTex,
                 viewportAspect: aspect,
                 synchronousGaussian: true
             )
+            if usePostProcess {
+                photographyPostProcessor.captureBackgroundDepth(commandBuffer: commandBuffer)
+            }
         }
 
         renderer.drawOffscreenHeadless(
-            to: colorTex,
-            depth: depthTex,
+            to: renderColorTex,
+            depth: renderDepthTex,
             commandBuffer: commandBuffer,
             renderPassDescriptor: rpd
         )
@@ -208,14 +337,43 @@ extension PetController {
         if propRenderer.hasActiveProps {
             propRenderer.drawProps(
                 commandBuffer: commandBuffer,
-                colorTexture: colorTex,
+                colorTexture: renderColorTex,
                 resolveTexture: nil,
-                depthTexture: depthTex,
+                depthTexture: renderDepthTex,
                 viewProjection: renderer.projectionMatrix * renderer.viewMatrix,
-                cameraPosition: camera.eyePosition,
+                cameraPosition: currentCameraPoseForLookAt().eye,
                 bookWorldMatrix: poseController.computeBookWorldMatrix(time: animTime, profile: activeProfile),
                 time: animTime,
                 lightingPreset: lightingPreset
+            )
+        }
+
+        if drawVFX {
+            let anchorPos = pictureWorldRenderer.isActive ? pictureWorldRenderer.avatarWorldPosition : .zero
+            manekiVFXRenderer.encode(
+                commandBuffer: commandBuffer,
+                colorTexture: renderColorTex,
+                resolveTexture: nil,
+                depthTexture: renderDepthTex,
+                viewMatrix: renderer.viewMatrix,
+                projectionMatrix: renderer.projectionMatrix,
+                cameraWorldPos: currentCameraPoseForLookAt().eye,
+                anchorWorldPos: anchorPos,
+                resolveAnchor: { [weak self] anchor in
+                    anchor.resolveWorldPosition(model: self?.model, fallbackRoot: anchorPos)
+                }
+            )
+        }
+
+        if usePostProcess {
+            let finalDesc = MTLRenderPassDescriptor()
+            finalDesc.colorAttachments[0].texture = colorTex
+            finalDesc.colorAttachments[0].loadAction = .clear
+            finalDesc.colorAttachments[0].storeAction = .store
+            photographyPostProcessor.encodePostProcess(
+                commandBuffer: commandBuffer,
+                destinationDescriptor: finalDesc,
+                context: makePhotographyFrameContext(elapsed: animTime)
             )
         }
 

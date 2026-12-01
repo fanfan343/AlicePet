@@ -9,17 +9,42 @@ extension PetController {
     func setLightingPreset(_ preset: LightingPreset) {
         lightingPreset = preset
         applyLightingAndOutline()
+        notifyUserInteraction()
         AppLogger.shared.info("LookDev", "Switched lightingPreset=\(preset.rawValue)")
     }
 
     func setOutlineStyle(_ style: OutlineStyle) {
         outlineStyle = style
         applyLightingAndOutline()
+        notifyUserInteraction()
         AppLogger.shared.info("LookDev", "Switched outlineStyle=\(style.rawValue)")
     }
 
+    func setPhotographyPreset(_ preset: PhotographyPreset) {
+        photographyPostProcessor.preset = preset
+        applyLightingAndOutline()
+        notifyUserInteraction()
+        AppLogger.shared.info("LookDev", "Switched photographyPreset=\(preset.rawValue)")
+    }
+
+    @discardableResult
+    func setCustomLUT(url: URL?) -> Bool {
+        let ok = photographyPostProcessor.loadCustomLUT(url: url)
+        notifyUserInteraction()
+        return ok
+    }
+
     func applyLightingAndOutline() {
-        LightingConfigurator.apply(preset: lightingPreset, outline: outlineStyle, to: renderer)
+        let harmony = pictureWorldRenderer.hasOpaqueBackground
+            ? photographyPostProcessor.preset.params.autoEnvHarmony
+            : 0.0
+        LightingConfigurator.apply(
+            preset: lightingPreset,
+            outline: outlineStyle,
+            environmentPalette: pictureWorldRenderer.environmentPalette,
+            harmonyStrength: harmony,
+            to: renderer
+        )
     }
 
     func setPoseMode(_ mode: PetPoseMode) {
@@ -27,12 +52,14 @@ extension PetController {
         poseController.setPoseMode(mode, at: elapsed)
         syncPropRendererMode()
         applyAllBodyAndOutfitState(settlePhysics: true)
+        notifyUserInteraction()
         AppLogger.shared.info("Pose", "Switched poseMode=\(mode.rawValue), propMode=\(propRenderer.activePropMode.rawValue)")
     }
 
     func setHandGesture(_ preset: HandGesturePreset, side: HandSide = .both) {
         poseController.setHandGesture(preset, side: side)
         applyAllBodyAndOutfitState(settlePhysics: false)
+        notifyUserInteraction()
         AppLogger.shared.info("Gesture", "Hand gesture updated: L=\(leftHandGesture.rawValue), R=\(rightHandGesture.rawValue)")
     }
 
@@ -163,13 +190,16 @@ extension PetController {
 
     func setPresetMood(_ preset: VRMExpressionPreset?) {
         expressionMixer.setPresetMood(preset, on: renderer)
+        notifyUserInteraction()
     }
 
     func setCustomExpression(_ name: String, weight: Float = 1.0) {
         expressionMixer.setCustomExpression(name, weight: weight, on: renderer)
+        notifyUserInteraction()
     }
 
     func applyExpression(named query: String, weight: Float = 1.0) {
         expressionMixer.applyExpression(named: query, weight: weight, on: renderer, recipeStore: recipeStore)
+        notifyUserInteraction()
     }
 }

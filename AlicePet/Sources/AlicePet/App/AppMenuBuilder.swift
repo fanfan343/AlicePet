@@ -35,6 +35,17 @@ extension AppDelegate {
 
         menu.addItem(.separator())
 
+        // Zero-recompile runtime tuning: profiles/*.json, animations.json & vfx/*.vfx.json
+        let reloadItem = NSMenuItem(
+            title: "热重载配置与特效",
+            action: #selector(reloadRuntimeConfigsAction),
+            keyEquivalent: "r"
+        )
+        reloadItem.target = self
+        menu.addItem(reloadItem)
+
+        menu.addItem(.separator())
+
         // Collapsible advanced / experimental / AI driver tools
         menu.addItem(buildDevAndLabRootItem())
 
@@ -91,6 +102,43 @@ extension AppDelegate {
         openDirItem.target = self
         switchMenu.addItem(openDirItem)
         menu.addItem(makeSubmenuRoot("切换房间", submenu: switchMenu))
+
+        // ParaPeek-style Apple Vision webcam head-tracked 3D parallax (works in both Mode 1 & 3DGS Mode 2)
+        menu.addItem(.separator())
+        menu.addItem(makeToggleItem(
+            controller.headParallaxActive ? "摄像头裸眼 3D 视差（运行中）" : "摄像头裸眼 3D 视差（跟随人脸）",
+            action: #selector(toggleHeadTrackedParallax),
+            isOn: controller.headParallaxActive
+        ))
+        if controller.headParallaxActive {
+            let recenterItem = NSMenuItem(title: "重新校准正中坐姿", action: #selector(recenterHeadTrackedParallax), keyEquivalent: "")
+            recenterItem.target = self
+            menu.addItem(recenterItem)
+        }
+
+        // JSON-to-MSL ManekiVFX effects (auto-discovered from vfx/*.vfx.json)
+        let vfxFiles = ManekiVFXRenderer.discoverEffects()
+        if !vfxFiles.isEmpty {
+            let vfxMenu = NSMenu()
+            let offItem = NSMenuItem(title: "关闭特效", action: #selector(selectManekiVFX(_:)), keyEquivalent: "")
+            offItem.target = self
+            offItem.representedObject = ""
+            offItem.state = controller.manekiVFXRenderer.isActive ? .off : .on
+            vfxMenu.addItem(offItem)
+            vfxMenu.addItem(.separator())
+            for url in vfxFiles {
+                let name = url.lastPathComponent.replacingOccurrences(of: ".vfx.json", with: "")
+                let item = NSMenuItem(title: name, action: #selector(selectManekiVFX(_:)), keyEquivalent: "")
+                item.target = self
+                item.representedObject = url.path
+                item.state = (controller.manekiVFXRenderer.activeEffectURL?.path == url.path) ? .on : .off
+                vfxMenu.addItem(item)
+            }
+            let vfxTitle = controller.manekiVFXRenderer.isActive
+                ? "空间特效 (\(controller.manekiVFXRenderer.activeEffectName ?? "运行中"))"
+                : "空间特效 (VFX)"
+            menu.addItem(makeSubmenuRoot(vfxTitle, submenu: vfxMenu))
+        }
 
         // Context-aware room controls (3DGS parallax & seat anchors)
         if controller.isPictureWorldActive && !controller.pictureWorldRenderer.isEmptyTransparentMode {
@@ -196,6 +244,36 @@ extension AppDelegate {
             outlineMenu.addItem(item)
         }
         menu.addItem(makeSubmenuRoot("描边样式", submenu: outlineMenu))
+
+        // One-click daily photography & anime compositing presets + auto-discovered .cube LUTs
+        let photoMenu = NSMenu()
+        for preset in PhotographyPreset.allCases {
+            let item = NSMenuItem(title: preset.displayTitle, action: #selector(selectPhotographyPreset(_:)), keyEquivalent: "")
+            item.target = self
+            item.representedObject = preset.rawValue
+            item.state = (controller.photographyPreset == preset) ? .on : .off
+            photoMenu.addItem(item)
+        }
+        let discoveredLUTs = CubeLUTLoader.discoverLUTs()
+        if !discoveredLUTs.isEmpty {
+            photoMenu.addItem(.separator())
+            let noLUT = NSMenuItem(title: "自定义 LUT：无", action: #selector(selectCustomLUT(_:)), keyEquivalent: "")
+            noLUT.target = self
+            noLUT.representedObject = ""
+            noLUT.state = (controller.photographyPostProcessor.activeLUTURL == nil) ? .on : .off
+            photoMenu.addItem(noLUT)
+            for lutURL in discoveredLUTs {
+                let item = NSMenuItem(title: "LUT · \(lutURL.deletingPathExtension().lastPathComponent)", action: #selector(selectCustomLUT(_:)), keyEquivalent: "")
+                item.target = self
+                item.representedObject = lutURL.path
+                item.state = (controller.photographyPostProcessor.activeLUTURL?.path == lutURL.path) ? .on : .off
+                photoMenu.addItem(item)
+            }
+        }
+        let photoTitle = (controller.photographyPreset != .off || controller.photographyPostProcessor.activeLUTURL != nil)
+            ? "摄影风格（已开启）"
+            : "摄影风格"
+        menu.addItem(makeSubmenuRoot(photoTitle, submenu: photoMenu))
 
         return makeSubmenuRoot("角色与外观", submenu: menu)
     }
@@ -307,8 +385,24 @@ extension AppDelegate {
             action: #selector(toggleSpeechGestures),
             isOn: controller.animationMixer.speechGestureLayer.enabled
         ))
+        menu.addItem(.separator())
+        menu.addItem(makeToggleItem(
+            "智能动态帧率省电（待机 30fps）",
+            action: #selector(toggleAdaptiveFramePacing),
+            isOn: controller.framePacingMode == .adaptive
+        ))
 
         return makeSubmenuRoot("窗口与交互", submenu: menu)
+    }
+
+    // MARK: - Runtime Hot-Reload Action
+
+    /// `⌘R` — re-reads `profiles/*.json`, `animations.json` and `vfx/*.vfx.json` with no Swift rebuild.
+    @objc func reloadRuntimeConfigsAction() {
+        let summary = controller.reloadRuntimeConfigs()
+        updateStatusBarTitle()
+        refreshMenus()
+        AppLogger.shared.info("HotReload", "⌘R hot reload -> \(summary)")
     }
 
     // MARK: - Helpers
