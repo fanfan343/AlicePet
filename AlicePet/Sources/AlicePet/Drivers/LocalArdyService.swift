@@ -16,6 +16,11 @@ final class LocalArdyService {
     private var stdoutPipe: Pipe?
     private var stderrPipe: Pipe?
     private var launchGeneration: UInt64 = 0
+    /// Last DDIM step budget pushed to the subprocess (nil = never pushed since launch).
+    private var lastThermalDDIMSteps: Int?
+
+    /// Live subprocess PID for `/perf` RSS sampling (nil when stopped).
+    var processIdentifier: Int32? { process?.processIdentifier }
 
     var onStateChanged: (() -> Void)?
     var onStatusLine: ((String) -> Void)?
@@ -32,6 +37,7 @@ final class LocalArdyService {
     @discardableResult
     func start(port: UInt16 = VMCTrackingController.defaultPort) -> Bool {
         stop()
+        lastThermalDDIMSteps = nil
 
         guard let serviceDir = Self.resolveServiceDirectory() else {
             let msg = "未找到 ARDY Mini 服务目录 services/ardy/ardy_vmc.py。"
@@ -156,8 +162,27 @@ final class LocalArdyService {
         try? handle.write(contentsOf: data)
     }
 
+    /// Maps the host thermal state onto an ARDY DDIM step budget and pushes it live (`0` = full pipeline).
+    func setThermalBackpressure(level: ProcessInfo.ThermalState) {
+        let targetSteps: Int
+        switch level {
+        case .nominal, .fair: targetSteps = 0
+        case .serious: targetSteps = 6
+        case .critical: targetSteps = 4
+        @unknown default: targetSteps = 0
+        }
+        guard isRunning, let handle = stdinPipe?.fileHandleForWriting else { return }
+        guard targetSteps != lastThermalDDIMSteps else { return }
+        guard var data = try? JSONSerialization.data(withJSONObject: ["ddim_steps": targetSteps]) else { return }
+        data.append(0x0A)
+        try? handle.write(contentsOf: data)
+        lastThermalDDIMSteps = targetSteps
+        AppLogger.shared.info("ARDY", "Thermal state=\(level.rawValue) -> ddim_steps=\(targetSteps == 0 ? "full" : "\(targetSteps)")")
+    }
+
     func stop() {
         launchGeneration &+= 1
+        lastThermalDDIMSteps = nil
         let proc = process
         process = nil
         cleanupHandles()
@@ -182,6 +207,7 @@ final class LocalArdyService {
 
     func stopSync() {
         launchGeneration &+= 1
+        lastThermalDDIMSteps = nil
         let proc = process
         process = nil
         cleanupHandles()

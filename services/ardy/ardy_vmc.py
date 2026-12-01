@@ -193,6 +193,9 @@ class ArdyMiniEngine:
         self.recenter_cfg = self.manifest["recenter"]
         self.quant_cfg = self.manifest["latent_quantization"]
         self.diff_cfg = self.manifest["diffusion"]
+        # Full DDIM schedule; `active_timesteps` is the (possibly thermally throttled) live schedule.
+        self.base_timesteps: list[int] = list(self.diff_cfg["timesteps"])
+        self.active_timesteps: list[int] = list(self.base_timesteps)
         self.graphs = self.manifest["graphs"]
 
         self.joint_names: list[str] = self.manifest["skeleton"]["joint_names"]
@@ -240,6 +243,24 @@ class ArdyMiniEngine:
         self.rng = np.random.default_rng(seed)
         self.global_hybrid = np.zeros((0, self.dims["hybrid_dim"]), dtype=np.float32)
         self.frame_count = 0
+
+    def set_ddim_steps(self, ddim_steps: int | None) -> None:
+        """Thermal backpressure: evenly subsample the DDIM schedule (0/None restores the full pipeline).
+
+        Keeps the first and last timestep so the diffusion trajectory still spans the full noise range.
+        """
+        base = self.base_timesteps
+        n = len(base)
+        if not ddim_steps or n <= 2:
+            new_steps = list(base)
+        else:
+            k = max(2, min(int(ddim_steps), n))
+            new_steps = list(base) if k >= n else [base[round(i * (n - 1) / (k - 1))] for i in range(k)]
+        if new_steps == self.active_timesteps:
+            return
+        prev_n = len(self.active_timesteps)
+        self.active_timesteps = new_steps
+        print(f"[ARDY] Thermal backpressure: ddim_steps {prev_n} -> {len(new_steps)}", flush=True)
 
     def encode_prompt(self, prompt: str) -> tuple[np.ndarray, float]:
         styled = stylize_prompt_for_anime_girl(prompt, enabled=self.anime_girl_style)
@@ -356,7 +377,7 @@ class ArdyMiniEngine:
 
         d_inp = self.graphs["denoiser"]["inputs"]
         d_out = self.graphs["denoiser"]["outputs"]["predX0"]
-        timesteps = self.diff_cfg["timesteps"]
+        timesteps = self.active_timesteps
         alphas = self.diff_cfg["alphas_cumprod"]
         alphas_prev = self.diff_cfg["alphas_cumprod_prev"]
 
@@ -575,6 +596,8 @@ def main() -> int:
                                 print(f"[ARDY] Prompt queued: '{current_prompt}'", flush=True)
                             if "cfg" in data:
                                 current_cfg = max(0.5, min(6.0, float(data["cfg"])))
+                            if "ddim_steps" in data:
+                                engine.set_ddim_steps(data["ddim_steps"])
                 except Exception:
                     pass
 
@@ -590,6 +613,8 @@ def main() -> int:
 
     def _generator_loop() -> None:
         chunk_id = 0
+        last_logged_prompt: str | None = None
+        identical_streak = 0
         while RUNNING:
             with queue_lock:
                 buffered = len(frame_queue)
@@ -604,11 +629,19 @@ def main() -> int:
             chunk_id += 1
             with queue_lock:
                 frame_queue.extend(frames)
-            print(
-                f"[ARDY] Chunk #{chunk_id} ready ({timings['total_ms']:.0f}ms: text={timings['text_ms']:.0f} "
-                f"denoise={timings['denoise_ms']:.0f} decode={timings['decode_ms']:.0f}) prompt='{p}'",
-                flush=True,
-            )
+            if p == last_logged_prompt:
+                identical_streak += 1
+            else:
+                identical_streak = 1
+                last_logged_prompt = p
+            # Throttle repetitive idle logs: always show the first two chunks and prompt
+            # changes, then only every 15th consecutive identical-prompt chunk.
+            if chunk_id <= 2 or identical_streak == 1 or identical_streak % 15 == 0:
+                print(
+                    f"[ARDY] Chunk #{chunk_id} ready ({timings['total_ms']:.0f}ms: text={timings['text_ms']:.0f} "
+                    f"denoise={timings['denoise_ms']:.0f} decode={timings['decode_ms']:.0f}) prompt='{p}'",
+                    flush=True,
+                )
 
     gen_thread = threading.Thread(target=_generator_loop, daemon=True)
     gen_thread.start()

@@ -15,6 +15,9 @@ final class LocalAudioFaceService {
     private var stderrPipe: Pipe?
     private var launchGeneration: UInt64 = 0
 
+    /// Live subprocess PID for `/perf` RSS sampling (nil when stopped).
+    var processIdentifier: Int32? { process?.processIdentifier }
+
     var onStateChanged: (() -> Void)?
     var onFinishedNaturally: (() -> Void)?
     var onError: ((String) -> Void)?
