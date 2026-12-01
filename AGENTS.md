@@ -29,8 +29,9 @@
 | `services/` | 进程外按需 AI 子服务（`ardy/`、`scene/`、`tts/`、`motion/`、`bridge/`） | 仅源码 | 权重文件、`.venv`、缓存一律不入 Git |
 | `soul/` | 两段式 Markdown 记忆模板（`SOUL.md` / `PROFILE.md` / `MEMORIES.md` / `TODO.md`） | 仅模板 | `soul/episodes/*.md` 日常流水账已由 `.gitignore` 忽略 |
 | `tools/` | 资产提取脚本与自动化视觉回归脚本 | 是 | 尽量零外部依赖（原生 Swift / Shell / 标准库 Python） |
-| `docs/` | 架构文档（`ARCHITECTURE.md`）、路线图（`ROADMAP.md`）与精选展示图（`docs/assets/`） | 是 | 仅允许在 `docs/assets/` 放置轻量精选展示图（<500KB） |
+| `docs/` | 架构总览（`ARCHITECTURE.md`）、路线图（`ROADMAP.md`）、多模态编排规范（`AGENT_ORCHESTRATION.md`）、研发备忘（`DESIGN_NOTES.md`）与精选展示图（`docs/assets/`） | 是 | 仅允许在 `docs/assets/` 放置轻量精选展示图（<500KB）；本地归档使用 `docs/local_*.md`（已忽略） |
 | `profiles/` | 各 VRM 模型的适配配置（不含版权二进制） | 是 | 仅存放 JSON/YAML 配置与说明 |
+| `vfx/` | 声明式 `maneki-vfx/0` 程序化特效 JSON 配方与开源许可声明 | 是 | 仅存放轻量文本配方与 `NOTICE.txt` |
 | `snapshots/` | 视觉回归截图（`latest/` 与 `baseline/`） | 仅占位 | PNG 产物由 `.gitignore` 忽略，不提交二进制图 |
 | `AlicePhil(VRM) 1.01/` | 本地第三方授权原始模型资产 | **否** | **只读，严禁移动、删除或修改** |
 | `降采样模型/` | 本地优化后的 VRM 与独立道具/配方 | **否** | 保持原路径稳定，勿随意重命名 |

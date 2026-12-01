@@ -4,7 +4,7 @@
 
 它不仅可以在透明置顶窗口中陪伴挂机，还支持**单图深度估计「画中世界（Picture-World）」**——把任意一张 2D 二次元插画或房间照片变成带真实硬件深度遮挡的 3D 交互房间，再结合 **ARDY Mini 20fps 文本生成全身动作**、**Audio2Face-3D 情绪口型与 8 轴情绪惯性状态机**、**标准 `.vrma` 动画**以及 **ZeroClaw + MCP 开放大脑底座**，让 VRM 角色真正「看见房间、理解空间、带着情绪走过去坐下并记住与你相处的一切」。
 
-> 架构设计：[docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) · 路线图：[docs/ROADMAP.md](docs/ROADMAP.md) · 协作规范：[AGENTS.md](AGENTS.md)
+> 架构总览：[docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) · 路线图：[docs/ROADMAP.md](docs/ROADMAP.md) · 多模态编排规范：[docs/AGENT_ORCHESTRATION.md](docs/AGENT_ORCHESTRATION.md) · 研发备忘：[docs/DESIGN_NOTES.md](docs/DESIGN_NOTES.md) · 协作规范：[AGENTS.md](AGENTS.md)
 > 实时进度看板：[GitHub Projects v2](https://github.com/users/fanfan343/projects/1) · [Milestones](https://github.com/fanfan343/AlicePet/milestones) · [Issues](https://github.com/fanfan343/AlicePet/issues)
 
 <p align="center">
@@ -55,7 +55,7 @@
 | :--- | :--- | :--- | :--- |
 | **Stage 1–4** | 身体渲染、三层混合器与画中世界 | ✅ 100% | Swift+Metal 4× MSAA、三层 `AnimationMixer`、ARDY 20fps + 2-Bone IK、A2F-3D Claire、Depth Pro 2 原生 Core ML 建房、可选 3DGS 立体视差与 A* 导航落座 |
 | **Stage 5** | Harness 大脑底座与「虚拟生命」闭环 | ✅ 100% | `AvatarBodyFacade` + `LocalControlServer`（`Network.framework`）、纯 stdlib MCP 桥、`ZeroClaw` 底座、两段式 Markdown 记忆、8 轴连续情绪惯性状态机 |
-| **Stage 6** | 表现力深化、通用架构与语音闭环 | 🚧 进行中 (4/5) | ✅ 标准 `.vrma` 播放 + Layer 1 说话手势节拍与情绪微体态<br>✅ 画中模式空透明舞台（0 场景显存）与 VLM 零预设锚点自主识座<br>✅ 6 层模块化架构、`ModelProfile` 通用 VRM 解耦、3DGS 地板自对齐 + 60 FPS 缓存、极简 4 组原生菜单<br>⬜ 本地语音通话闭环（STT + Smart Turn + TTS → A2F-3D）<br>⬜ 动态帧率省电策略 |
+| **Stage 6** | 表现力深化、通用架构与语音闭环 | 🚧 进行中 (4/5) | ✅ 标准 `.vrma` 播放 + Layer 1 说话手势节拍与情绪微体态<br>✅ 画中模式空透明舞台（0 场景显存）与 VLM 零预设锚点自主识座<br>✅ 6 层模块化架构、`ModelProfile` 通用 VRM 解耦、3DGS 地板自对齐 + 60 FPS 缓存、极简 4 组原生菜单<br>✅ 动态帧率省电策略（互动 60fps / 静止待机 30fps / 低电量 20fps / 窗口遮挡暂停 0fps）<br>⬜ 本地语音通话闭环（STT + Smart Turn + TTS → A2F-3D） |
 | **Stage 7+** | 远期形态与创意池 | 💡 Backlog | Mode 3 原生对话窗、Mode 4 状态栏小工具、XR Animator 画中互动、Folia 风格后台音乐联动动画 |
 
 ---
@@ -70,13 +70,14 @@
 | **实时文本动作生成** | **NVIDIA ARDY** / [Llama-3-ARDY-Mini-Core40-Browser](https://huggingface.co/intsuc/Llama-3-ARDY-Mini-Core40-Browser) | 20fps 自回归流式文本生成全身动作（Core40 ONNX + `all-MiniLM-L6-v2` 蒸馏编码器），经 VMC 实时驱动身体与房间行走 |
 | **高锐度单图/流式深度** | [Apple Depth Pro 2](https://github.com/apple-aiml-research/ml-depth-pro-2)（[CoreML](https://huggingface.co/apple/DepthPro2-coreml)） | 画中世界默认深度方案：原生 Swift Core ML（`.mlpackage`）1.5s 零 Python 建房 + 可选 PyTorch B 档高画质离线推理（Apple 非商业科研协议，按需自行下载） |
 | **单图 3D 高斯立体视差** | [Apple SHARP](https://github.com/apple/ml-sharp) & [MetalSplatter](https://github.com/scier/MetalSplatter) | 可选单图 3DGS（`.ply`/`.spz`）立体视差房间模式：复用 `SplatIO` 解析 + 原生 Metal 1× 非 MSAA MRT 60fps 静态缓存与 VRM 深度互遮挡 |
+| **JSON→Shader 程序化特效** | [maneki-vfx](https://github.com/francosae/maneki-vfx) (MIT) | 借鉴其声明式 `maneki-vfx/0` JSON 节点图 + 无模拟时间粒子范式，纯 Swift 编译为 Metal MSL 并兼容其 MIT 示例特效库（`vfx/*.vfx.json`） |
 | **情绪驱动口型表情** | [NVIDIA Audio2Face-3D](https://github.com/NVIDIA/Audio2Face-3D-SDK)（[Claire v2.3.1](https://huggingface.co/nvidia/Audio2Face-3D-v2.3.1-Claire)） | 10 维显式情绪 + 52 通道 ARKit 实时音频面部驱动（ONNX） |
 | **轻量音频表情驱动** | [LAM_Audio2Expression](https://github.com/aigc3d/LAM_Audio2Expression)（[lam-int8 ONNX](https://huggingface.co/enconvo/avatar-lipsync-1-onnx)） | 极速 CPU 音频驱动 52 ARKit 口型与说话点头微动 |
 | **本地摄像头捕捉** | [Google MediaPipe Tasks](https://github.com/google-ai-edge/mediapipe) | 轻量本地单摄像头 52 ARKit 表情 + 上半身 + 十指捕捉 |
 | **动捕与驱动协议** | [VMC Protocol](https://protocol.vmc.info/) | 内部隔离通道与外部动捕软件（Waidayo / XR Animator / VSeeFace）的统一 OSC/UDP 协议 |
 | **轻量 Agent 大脑底座** | [ZeroClaw](https://www.zeroclawlabs.ai/) | 超轻量原生 Rust Agent Harness、心跳调度、MCP 客户端与会话网关 |
 | **记忆、情绪与表现力参考** | [Animama](https://github.com/raymond-van/animama) & **AnySoul** | 借鉴 Animama 的两段式 Markdown 记忆、对立轴连续情绪惯性与程序化说话手势思路，以及 AnySoul 的自主心跳与 `TODO.md` 机制 |
-| **语音闭环与远期灵感** | **Pipecat Smart Turn** / **SenseVoice** / **Parakeet** / **Pocket TTS** / **XR Animator** / **Folia** | Stage 6 语音通话语义断句与 STT/TTS 选型参考，以及远期画中互动与后台音乐状态动画灵感 |
+| **语音闭环与远期灵感** | **Pipecat Smart Turn** / **SenseVoice** / **Parakeet** / **Pocket TTS** / **ParaPeek** / **XR Animator** / **Folia** | Stage 6 语音通话语义断句与 STT/TTS 选型参考、ParaPeek 风格 Apple Vision 裸眼 3D 视差灵感，以及远期画中互动与后台音乐状态动画 |
 
 ---
 
@@ -90,8 +91,10 @@
   - `services/tts/`：Audio2Face-3D v2.3.1 Claire（10 维情绪 + 52 ARKit）与 LAM 口型服务
   - `services/motion/`：本机 MediaPipe 上半身 / 面部 / 十指捕捉
 - `soul/`：两段式 Markdown 记忆模板（`SOUL.md` / `PROFILE.md` / `MEMORIES.md` / `TODO.md`，`episodes/` 已忽略）
-- `tools/`：资产提取工具与一键视觉回归脚本（`verify_visuals.sh`）
-- `docs/`：架构文档（[ARCHITECTURE.md](docs/ARCHITECTURE.md)）、路线图（[ROADMAP.md](docs/ROADMAP.md)）与展示截图（`docs/assets/`）
+- `profiles/`：各 VRM 模型外置适配配置（`alice.json`、`repi.json`，不含版权二进制）
+- `vfx/`：兼容 `maneki-vfx/0` 协议的 MIT 程序化 2D/3D 特效配方（纯 Swift 编译为 Metal MSL）
+- `tools/`：资产转换/提取脚本（`vrc_to_vrm.py` 等）与一键视觉回归脚本（`verify_visuals.sh`）
+- `docs/`：架构总览（[ARCHITECTURE.md](docs/ARCHITECTURE.md)）、路线图（[ROADMAP.md](docs/ROADMAP.md)）、多模态编排规范（[AGENT_ORCHESTRATION.md](docs/AGENT_ORCHESTRATION.md)）、研发备忘（[DESIGN_NOTES.md](docs/DESIGN_NOTES.md)）与展示截图（`docs/assets/`）
 
 ## 快速开始（Quick Start）
 
