@@ -63,9 +63,14 @@ scenes/*/qc_*.png
 
 # Locally generated test rooms (regenerate with services/scene/estimate_scene.py)
 scenes/_test/
+scenes/anime_cafe_3dgs/
 
 # Local-only archive/design notes
 docs/local_*.md
+
+# Local-only external avatar conversion scripts
+tools/vrc_to_vrm.py
+tools/pmx_to_vrm.py
 
 # Personal daily episodic logs and local secrets
 soul/episodes/*.md
