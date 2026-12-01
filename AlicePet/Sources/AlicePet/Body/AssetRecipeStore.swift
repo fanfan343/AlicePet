@@ -168,7 +168,48 @@ final class AssetRecipeStore {
             }
         }
 
-        AppLogger.shared.info("Assets", "Registered \(availableOutfitMorphKeys.count) outfit morphs and \(availableFaceRecipes.count) curated face recipes (Body morphs=\(bodyMorphNames.count))")
+        // Generic discovery: every remaining NON-ARKit custom expression shipped inside the VRM
+        // (e.g. Booth author FaceEmotes) becomes a usable face recipe without a hand-written profile.
+        let arkitNormalized = Set(ARKitFaceBlendShapes.allKeys.map { $0.lowercased().replacingOccurrences(of: "_", with: "") })
+        var addedIDs = Set(availableFaceRecipes.map(\.id))
+        let customMap = model.expressions?.custom ?? [:]
+        let titledKeys = Set((profile.customExpressionTitles ?? [:]).keys)
+        let candidates = customMap
+            .filter { !addedIDs.contains($0.key) }
+            .sorted { lhs, rhs in
+                let lhsTitled = titledKeys.contains(lhs.key)
+                let rhsTitled = titledKeys.contains(rhs.key)
+                if lhsTitled != rhsTitled { return lhsTitled }
+                return lhs.key < rhs.key
+            }
+
+        var genericExpressionCount = 0
+        for (key, expr) in candidates {
+            guard !key.hasPrefix(Self.outfitMorphInternalPrefix),
+                  !key.hasPrefix(Self.expressionRecipePrefix) else { continue }
+            guard !arkitNormalized.contains(key.lowercased().replacingOccurrences(of: "_", with: "")) else { continue }
+            guard !expr.morphTargetBinds.isEmpty
+                || !expr.materialColorBinds.isEmpty
+                || !expr.textureTransformBinds.isEmpty else { continue }
+            let title = profile.customExpressionTitles?[key] ?? Self.humanizeExpressionName(key)
+            availableFaceRecipes.append((id: key, title: title))
+            addedIDs.insert(key)
+            genericExpressionCount += 1
+        }
+
+        AppLogger.shared.info("Assets", "Registered \(availableOutfitMorphKeys.count) outfit morphs, \(availableFaceRecipes.count) face recipes (\(genericExpressionCount) generic custom, Body morphs=\(bodyMorphNames.count))")
+    }
+
+    /// Turns raw custom-expression keys (`soft_smile`, `eye-wink-R`) into readable titles,
+    /// leaving non-ASCII glyphs (Japanese/Chinese emotes) untouched.
+    private static func humanizeExpressionName(_ raw: String) -> String {
+        let spaced = raw
+            .replacingOccurrences(of: "_", with: " ")
+            .replacingOccurrences(of: "-", with: " ")
+        return spaced
+            .split(whereSeparator: { $0.isWhitespace })
+            .map { $0.prefix(1).uppercased() + $0.dropFirst() }
+            .joined(separator: " ")
     }
 
     private func resolveMorphTarget(rawName: String, lookup: [String: (nodeIdx: Int, meshIdx: Int, targetIdx: Int)]) -> (nodeIdx: Int, meshIdx: Int, targetIdx: Int)? {

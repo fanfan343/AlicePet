@@ -104,46 +104,144 @@ final class PoseController: MotionSource {
         elapsed t: Float,
         idleBreathingEnabled: Bool
     ) {
+        applyProceduralFrame(
+            to: model,
+            restTransforms: restTransforms,
+            recipeStore: nil,
+            elapsed: t,
+            idleBreathingEnabled: idleBreathingEnabled,
+            emotionArousal: 0.0
+        )
+    }
+
+    func applyProceduralFrame(
+        to model: VRMModel,
+        restTransforms: [Int: NodeRestTransform],
+        recipeStore: AssetRecipeStore?,
+        elapsed t: Float,
+        idleBreathingEnabled: Bool,
+        emotionArousal: Float = 0.0
+    ) {
         let localTime = max(0, t - poseStartTime)
 
         // If entering AFK interactively, play Alice_AFK_In (5s) first then seamlessly transition to Alice_AFK_Loop
+        var playedDynamicClip = false
         if playAFKIntro, let introClip = animationPlayer.clip(named: "afk_in") {
             if localTime < introClip.duration {
                 applyAuthorClip(introClip, at: localTime, to: model, restTransforms: restTransforms)
+                playedDynamicClip = true
             } else {
                 playAFKIntro = false
                 poseStartTime = t
                 if let loopClip = activeAuthorClip() {
                     applyAuthorClip(loopClip, at: 0, to: model, restTransforms: restTransforms)
+                    playedDynamicClip = true
                 }
             }
         } else if let clip = activeAuthorClip(), clip.duration > 0.05 {
             applyAuthorClip(clip, at: localTime, to: model, restTransforms: restTransforms)
+            playedDynamicClip = true
         }
 
-        let breath = sin(t * 1.7)
-        if idleBreathingEnabled {
-            // Add subtle breathing modulation on top of the current chest pose without overwriting it
-            if let chestIdx = model.humanoid?.getBoneNode(.chest), chestIdx < model.nodes.count {
-                if activeAuthorClip()?.duration ?? 0 <= 0.05 {
-                    // Static clip: recompute base chest rotation first so breathing doesn't accumulate
-                    applyAuthorOrFallbackPose(to: model, restTransforms: restTransforms, clipTime: 0)
-                }
-                let breathQ = simd_quatf(angle: breath * 0.012, axis: SIMD3<Float>(1, 0, 0))
-                model.nodes[chestIdx].rotation = model.nodes[chestIdx].rotation * breathQ
-                model.nodes[chestIdx].updateLocalMatrix()
+        if !playedDynamicClip {
+            // Recompute base static/fallback pose cleanly every frame so layered breathing/LookAt never drift
+            applyAuthorOrFallbackPose(to: model, restTransforms: restTransforms, clipTime: 0)
+            if let recipeStore {
+                applyHandGestureOverrides(to: model, recipeStore: recipeStore)
             }
         }
 
-        if poseMode != .afkBook && poseMode != .afkTea && idleBreathingEnabled {
-            let sway = sin(t * 0.75)
-            if let headIdx = model.humanoid?.getBoneNode(.head), headIdx < model.nodes.count {
-                let swayQ = simd_quatf(angle: sway * 0.016, axis: SIMD3<Float>(0, 0, 1))
-                    * simd_quatf(angle: breath * 0.008, axis: SIMD3<Float>(1, 0, 0))
-                model.nodes[headIdx].rotation = model.nodes[headIdx].rotation * swayQ
-                model.nodes[headIdx].updateLocalMatrix()
-            }
+        guard idleBreathingEnabled, let humanoid = model.humanoid else { return }
+
+        // Organic asymmetric breathing curve: brisk inhale, lingering gentle exhale with micro-pause (~15 breaths/min)
+        let tempo = max(0.75, min(1.30, 1.0 + emotionArousal * 0.18))
+        let breathPrimary = organicBreathWave(time: t * tempo)
+        let breathShoulder = organicBreathWave(time: (t - 0.16) * tempo)
+        let breathArm = organicBreathWave(time: (t - 0.28) * tempo)
+        let isAFK = (poseMode == .afkBook || poseMode == .afkTea)
+        let breathScale: Float = isAFK ? 0.55 : 1.0
+
+        // 1. Ribcage & spine expansion (~2.6° total distributed across spine/chest/upperChest)
+        addIdleRotation(bone: .spine, pitch: -breathPrimary * 0.014 * breathScale, humanoid: humanoid, model: model)
+        addIdleRotation(bone: .chest, pitch: -breathPrimary * 0.022 * breathScale, humanoid: humanoid, model: model)
+        addIdleRotation(bone: .upperChest, pitch: -breathPrimary * 0.012 * breathScale, humanoid: humanoid, model: model)
+
+        // 2. Phase-lagged shoulder micro-rise & gentle openness
+        let shoulderRoll = breathShoulder * 0.024 * breathScale
+        let shoulderPitch = -breathShoulder * 0.008 * breathScale
+        addIdleRotation(bone: .leftShoulder, pitch: shoulderPitch, roll: -shoulderRoll, humanoid: humanoid, model: model)
+        addIdleRotation(bone: .rightShoulder, pitch: shoulderPitch, roll: shoulderRoll, humanoid: humanoid, model: model)
+
+        // 3. Soft arm/elbow follow-through so arms never look rigidly welded to the torso
+        if !isAFK {
+            let armRoll = breathArm * 0.018
+            let armPitch = breathArm * 0.010
+            addIdleRotation(bone: .leftUpperArm, pitch: armPitch, roll: -armRoll, humanoid: humanoid, model: model)
+            addIdleRotation(bone: .rightUpperArm, pitch: armPitch, roll: armRoll, humanoid: humanoid, model: model)
+            addIdleRotation(bone: .leftLowerArm, pitch: -breathArm * 0.014, humanoid: humanoid, model: model)
+            addIdleRotation(bone: .rightLowerArm, pitch: -breathArm * 0.014, humanoid: humanoid, model: model)
         }
+
+        // 4. Non-repeating subtle weight shift & head float (keeps hair/skirt SpringBone softly alive)
+        if !isAFK {
+            let swayA = sin(t * 0.41) * 0.65 + sin(t * 0.73 + 1.2) * 0.35
+            let swayB = sin(t * 0.29 + 0.7) * 0.6 + sin(t * 0.61 + 2.1) * 0.4
+
+            if poseMode == .stand,
+               let hipsIdx = humanoid.getBoneNode(.hips),
+               hipsIdx < model.nodes.count {
+                model.nodes[hipsIdx].translation.x += swayA * 0.0055
+                model.nodes[hipsIdx].translation.y += breathPrimary * 0.0025
+                model.nodes[hipsIdx].updateLocalMatrix()
+                // Counter-roll spine slightly so upper body stays balanced over shifted hips
+                addIdleRotation(bone: .spine, yaw: swayB * 0.014, roll: -swayA * 0.015, humanoid: humanoid, model: model)
+            } else {
+                addIdleRotation(bone: .spine, yaw: swayB * 0.010, roll: swayA * 0.010, humanoid: humanoid, model: model)
+            }
+
+            addIdleRotation(
+                bone: .head,
+                yaw: swayB * 0.015,
+                pitch: breathShoulder * 0.014,
+                roll: swayA * 0.020,
+                humanoid: humanoid,
+                model: model
+            )
+        }
+    }
+
+    /// Asymmetric physiological breath waveform in `[-1, +1]`: smooth brisk inhale, relaxed longer exhale.
+    private func organicBreathWave(time: Float) -> Float {
+        let phase = (time * 0.26).truncatingRemainder(dividingBy: 1.0)
+        let u = phase < 0 ? phase + 1.0 : phase
+        // Map [0, 0.38] inhale rise, [0.38, 0.88] long exhale, [0.88, 1.0] soft rest trough
+        let raw: Float
+        if u < 0.38 {
+            let k = u / 0.38
+            raw = 0.5 - 0.5 * cos(k * .pi)
+        } else if u < 0.88 {
+            let k = (u - 0.38) / 0.50
+            raw = 0.5 + 0.5 * cos(k * .pi)
+        } else {
+            raw = 0.0
+        }
+        return raw * 2.0 - 1.0
+    }
+
+    private func addIdleRotation(
+        bone: VRMHumanoidBone,
+        yaw: Float = 0,
+        pitch: Float = 0,
+        roll: Float = 0,
+        humanoid: VRMHumanoid,
+        model: VRMModel
+    ) {
+        guard let idx = humanoid.getBoneNode(bone), idx < model.nodes.count else { return }
+        let q = simd_quatf(angle: yaw, axis: SIMD3<Float>(0, 1, 0))
+            * simd_quatf(angle: pitch, axis: SIMD3<Float>(1, 0, 0))
+            * simd_quatf(angle: roll, axis: SIMD3<Float>(0, 0, 1))
+        model.nodes[idx].rotation = simd_normalize(model.nodes[idx].rotation * q)
+        model.nodes[idx].updateLocalMatrix()
     }
 
     func computeBookWorldMatrix(time: Float, profile: ModelProfile) -> simd_float4x4 {
@@ -236,21 +334,57 @@ final class PoseController: MotionSource {
             rotateBone(.leftLowerArm, on: model, restTransforms: restTransforms, yaw: -24, pitch: -28)
             rotateBone(.rightLowerArm, on: model, restTransforms: restTransforms, yaw: 24, pitch: -28)
         case .crouch:
+            // Deep grounded squat: hips drop far enough that the feet stay planted on the floor.
             if let hipsIdx = model.humanoid?.getBoneNode(.hips),
                hipsIdx < model.nodes.count,
                let rest = restTransforms[hipsIdx] {
-                model.nodes[hipsIdx].translation.y = rest.pos.y * 0.56
+                model.nodes[hipsIdx].translation.y = rest.pos.y * 0.44
                 model.nodes[hipsIdx].updateLocalMatrix()
             }
-            rotateBone(.spine, on: model, restTransforms: restTransforms, pitch: 18)
-            rotateBone(.leftUpperLeg, on: model, restTransforms: restTransforms, pitch: -102)
-            rotateBone(.rightUpperLeg, on: model, restTransforms: restTransforms, pitch: -102)
-            rotateBone(.leftLowerLeg, on: model, restTransforms: restTransforms, pitch: 112)
-            rotateBone(.rightLowerLeg, on: model, restTransforms: restTransforms, pitch: 112)
+            // Forward lean from the torso, head lifted back up to meet the viewer's eyes.
+            rotateBone(.spine, on: model, restTransforms: restTransforms, pitch: 14)
+            rotateBone(.chest, on: model, restTransforms: restTransforms, pitch: 10)
+            rotateBone(.neck, on: model, restTransforms: restTransforms, pitch: -10)
+            rotateBone(.head, on: model, restTransforms: restTransforms, pitch: -12)
+            // Knees splayed slightly outward with flat, unpointed feet.
+            rotateBone(.leftUpperLeg, on: model, restTransforms: restTransforms, yaw: 8, pitch: -116, roll: 5)
+            rotateBone(.rightUpperLeg, on: model, restTransforms: restTransforms, yaw: -8, pitch: -116, roll: -5)
+            rotateBone(.leftLowerLeg, on: model, restTransforms: restTransforms, pitch: 126)
+            rotateBone(.rightLowerLeg, on: model, restTransforms: restTransforms, pitch: 126)
+            rotateBone(.leftFoot, on: model, restTransforms: restTransforms, pitch: -14)
+            rotateBone(.rightFoot, on: model, restTransforms: restTransforms, pitch: -14)
+            // Arms swing forward (-yaw on left / +yaw on right in VRM T-pose) and rest near her knees.
+            rotateBone(.leftUpperArm, on: model, restTransforms: restTransforms, yaw: -38, roll: -58)
+            rotateBone(.rightUpperArm, on: model, restTransforms: restTransforms, yaw: 38, roll: 58)
+            rotateBone(.leftLowerArm, on: model, restTransforms: restTransforms, yaw: -46, pitch: -16)
+            rotateBone(.rightLowerArm, on: model, restTransforms: restTransforms, yaw: 46, pitch: -16)
         case .prone:
-            rotateBone(.hips, on: model, restTransforms: restTransforms, pitch: 85)
-            rotateBone(.spine, on: model, restTransforms: restTransforms, pitch: -20)
-            rotateBone(.head, on: model, restTransforms: restTransforms, pitch: -25)
+            // Lie flat on the floor (Y lowered + slightly back) instead of floating in mid-air.
+            if let hipsIdx = model.humanoid?.getBoneNode(.hips),
+               hipsIdx < model.nodes.count,
+               let rest = restTransforms[hipsIdx] {
+                model.nodes[hipsIdx].translation.y = rest.pos.y * 0.22
+                model.nodes[hipsIdx].translation.z = rest.pos.z - 0.08
+                model.nodes[hipsIdx].updateLocalMatrix()
+            }
+            // Face down, then arch the upper torso and lift the head to look at the camera.
+            rotateBone(.hips, on: model, restTransforms: restTransforms, pitch: 84)
+            rotateBone(.spine, on: model, restTransforms: restTransforms, pitch: -22)
+            rotateBone(.chest, on: model, restTransforms: restTransforms, pitch: -26)
+            rotateBone(.neck, on: model, restTransforms: restTransforms, pitch: -16)
+            rotateBone(.head, on: model, restTransforms: restTransforms, pitch: -18)
+            // Elbows propped forward & down on the floor in front of her chest (-yaw swings left arm forward).
+            rotateBone(.leftUpperArm, on: model, restTransforms: restTransforms, yaw: -66, roll: -50)
+            rotateBone(.rightUpperArm, on: model, restTransforms: restTransforms, yaw: 66, roll: 50)
+            rotateBone(.leftLowerArm, on: model, restTransforms: restTransforms, yaw: -74, roll: 18)
+            rotateBone(.rightLowerArm, on: model, restTransforms: restTransforms, yaw: 74, roll: -18)
+            // Relaxed playful leg kick behind her (slightly asymmetric so it reads as alive).
+            rotateBone(.leftUpperLeg, on: model, restTransforms: restTransforms, yaw: 6, pitch: 8)
+            rotateBone(.rightUpperLeg, on: model, restTransforms: restTransforms, yaw: -6, pitch: 12)
+            rotateBone(.leftLowerLeg, on: model, restTransforms: restTransforms, pitch: 66)
+            rotateBone(.rightLowerLeg, on: model, restTransforms: restTransforms, pitch: 44)
+            rotateBone(.leftFoot, on: model, restTransforms: restTransforms, pitch: 24)
+            rotateBone(.rightFoot, on: model, restTransforms: restTransforms, pitch: 20)
         }
     }
 

@@ -269,11 +269,31 @@ final class VMCTrackingController {
     }
 
     /// Applies ONLY humanoid bones from this VMC channel (used by AnimationMixer Layer 0).
+    /// When `boneFilter` is provided, bones outside the filter are snapshotted before the driver
+    /// overwrite and restored immediately after, so procedural lower-body posing (e.g. seated
+    /// Picture-World idle) survives while only the selected upper body follows the stream.
     @discardableResult
-    func applyBonesOnly(to model: VRMModel) -> Bool {
+    func applyBonesOnly(to model: VRMModel, boneFilter: Set<VRMHumanoidBone>? = nil) -> Bool {
         guard isListening else { return false }
+
+        var preserved: [(index: Int, translation: SIMD3<Float>, rotation: simd_quatf)] = []
+        if let boneFilter, let humanoid = model.humanoid {
+            preserved.reserveCapacity(humanoid.humanBones.count)
+            for (bone, ref) in humanoid.humanBones
+            where ref.node < model.nodes.count && !boneFilter.contains(bone) {
+                let node = model.nodes[ref.node]
+                preserved.append((ref.node, node.translation, node.rotation))
+            }
+        }
+
         let applied = driver.apply(to: model, controller: nil)
         if applied {
+            for snapshot in preserved {
+                let node = model.nodes[snapshot.index]
+                node.translation = snapshot.translation
+                node.rotation = snapshot.rotation
+                node.updateLocalMatrix()
+            }
             if enablesProportionalArmIK {
                 lastArmIKDiagnostics = ArmIKRetargeter.apply(
                     to: model,

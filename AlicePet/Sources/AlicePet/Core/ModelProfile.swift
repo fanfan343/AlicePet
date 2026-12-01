@@ -48,6 +48,8 @@ struct ModelProfile: Codable {
     let filterHandSpringColliders: Bool?
     /// Optional `[spine, chest, head]` pitch offsets (radians) when seated on a Picture-World anchor.
     let seatedUprightPitchRad: [Float]?
+    /// Optional display titles for VRM custom expressions (e.g. Booth author FaceEmotes).
+    let customExpressionTitles: [String: String]?
 
     var resolvedOutfitToggles: [OutfitToggleRule] {
         outfitToggles ?? []
@@ -94,7 +96,8 @@ struct ModelProfile: Codable {
         bookTiltRad: nil,
         skirtClearanceScale: nil,
         filterHandSpringColliders: nil,
-        seatedUprightPitchRad: nil
+        seatedUprightPitchRad: nil,
+        customExpressionTitles: nil
     )
 
     static func resolve(forModelName modelName: String?, fileURL: URL) -> ModelProfile {

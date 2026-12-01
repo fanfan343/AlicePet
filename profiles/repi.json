@@ -1,0 +1,53 @@
+{
+  "id": "repi",
+  "displayName": "Repi (Booth VRC)",
+  "modelNameHints": ["repi"],
+  "assetsFolderRelative": "Repi道具与配方",
+  "outfitNodeNames": [
+    "Jacket",
+    "Jacket_backpack",
+    "Cat_ear",
+    "Cat_tail",
+    "Cat_tail_ribbon",
+    "Head_dress",
+    "Head_dress_ribbon",
+    "Wing",
+    "Neck_ribbon1",
+    "Leg_belt",
+    "Leg_socks",
+    "Leg_shoes"
+  ],
+  "outfitMorphNames": [],
+  "outfitToggles": [
+    { "id": "jacket", "title": "外套", "nodeName": "Jacket" },
+    { "id": "backpack", "title": "小背包", "nodeName": "Jacket_backpack" },
+    { "id": "cat_ear", "title": "猫耳", "nodeName": "Cat_ear" },
+    { "id": "cat_tail", "title": "猫尾", "nodeName": "Cat_tail" },
+    { "id": "cat_tail_ribbon", "title": "猫尾蝴蝶结", "nodeName": "Cat_tail_ribbon" },
+    { "id": "head_dress", "title": "蕾丝头饰", "nodeName": "Head_dress" },
+    { "id": "head_dress_ribbon", "title": "头饰蝴蝶结", "nodeName": "Head_dress_ribbon" },
+    { "id": "wing", "title": "小翅膀", "nodeName": "Wing" },
+    { "id": "neck_ribbon", "title": "领结", "nodeName": "Neck_ribbon1" },
+    { "id": "leg_belt", "title": "腿环", "nodeName": "Leg_belt" },
+    { "id": "socks", "title": "长筒袜", "nodeName": "Leg_socks" },
+    { "id": "shoes", "title": "鞋子", "nodeName": "Leg_shoes" }
+  ],
+  "hairStyles": {},
+  "customExpressionTitles": {
+    "jito": "死鱼眼 (ジト目)",
+    "smile1": "露齿笑 (笑顔 1)",
+    "wink_r": "右眼 Wink",
+    "smile2": "眯眼大笑 (笑顔 2)",
+    "soft_smile": "猫嘴微笑 (微笑み)",
+    "pout": "鼓腮生气 (頬ぷく)",
+    "smug": "哼哼得意 (ふふん)",
+    "cry": "含泪委屈 (泣き)",
+    "blank": "呆住豆豆眼 (ぽかん)",
+    "doya": "得意大笑 (どや)",
+    "wink_l": "左眼 Wink",
+    "sparkle": "星星眼 (きらきら)",
+    "flustered": "冒汗慌张 (焦り)",
+    "wink_sparkle": "眨眼星星眼 (ウィンクきら)",
+    "blush": "害羞脸红 (Blush)"
+  }
+}

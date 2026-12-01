@@ -38,6 +38,24 @@ final class AnimationMixer {
         case audioFace = "Audio2Face"
     }
 
+    /// Upper-body bones allowed to follow ARDY while she stays procedurally seated (C1/C2 orthogonal).
+    /// Spine/chest/neck/head + shoulders/arms/hands + all 30 finger bones, leaving hips/legs/feet untouched.
+    static let upperBodyBoneMask: Set<VRMHumanoidBone> = [
+        .spine, .chest, .upperChest, .neck, .head,
+        .leftShoulder, .leftUpperArm, .leftLowerArm, .leftHand,
+        .rightShoulder, .rightUpperArm, .rightLowerArm, .rightHand,
+        .leftThumbMetacarpal, .leftThumbProximal, .leftThumbDistal,
+        .leftIndexProximal, .leftIndexIntermediate, .leftIndexDistal,
+        .leftMiddleProximal, .leftMiddleIntermediate, .leftMiddleDistal,
+        .leftRingProximal, .leftRingIntermediate, .leftRingDistal,
+        .leftLittleProximal, .leftLittleIntermediate, .leftLittleDistal,
+        .rightThumbMetacarpal, .rightThumbProximal, .rightThumbDistal,
+        .rightIndexProximal, .rightIndexIntermediate, .rightIndexDistal,
+        .rightMiddleProximal, .rightMiddleIntermediate, .rightMiddleDistal,
+        .rightRingProximal, .rightRingIntermediate, .rightRingDistal,
+        .rightLittleProximal, .rightLittleIntermediate, .rightLittleDistal,
+    ]
+
     /// Isolated UDP channels so concurrent AI engines never contend over a single VMC port.
     let externalChannel = VMCTrackingController()
     let ardyChannel = VMCTrackingController()
@@ -46,6 +64,8 @@ final class AnimationMixer {
     let vrmaPlayer = VRMAPlaybackController()
     /// Zero-token Layer 1 additive emotional posture + procedural talking-hands beats.
     let speechGestureLayer = SpeechGestureLayer()
+    /// Game-grade Layer 1 hierarchical contrapposto LookAt (Eyes -> Head -> Neck -> Counter-Rolling Chest/Spine).
+    let lookAtRig = HierarchicalLookAtController()
 
     /// Additive blend weight for LAM speech head nods when layered over an AI/VMC full-body base.
     var additiveHeadWeightOverFullBody: Float = 0.65
@@ -84,6 +104,11 @@ final class AnimationMixer {
             || audioFaceChannel.hasFreshFrame
     }
 
+    /// True while Layer 0 is performing a SLERP crossfade between two body sources.
+    var isCrossfading: Bool {
+        !crossfadeFromRotations.isEmpty
+    }
+
     init() {
         // Internal AI body engines keep hips anchored by default so Alice never walks off the desktop window
         ardyChannel.appliesHipsPosition = false
@@ -106,6 +131,7 @@ final class AnimationMixer {
         audioFaceChannel.stop(renderer: renderer, expressionMixer: expressionMixer)
         vrmaPlayer.stop(expressionMixer: expressionMixer, renderer: renderer)
         speechGestureLayer.reset()
+        lookAtRig.reset()
         resetCrossfadeState()
     }
 
@@ -121,6 +147,10 @@ final class AnimationMixer {
         dt: TimeInterval,
         idleBreathingEnabled: Bool,
         poseMode: PetPoseMode,
+        cameraEyeWorld: SIMD3<Float> = SIMD3<Float>(0, 1.2, 2.4),
+        cameraTargetWorld: SIMD3<Float> = SIMD3<Float>(0, 1.0, 0),
+        avatarWorldPosition: SIMD3<Float> = .zero,
+        avatarWorldYaw: Float = 0,
         window: NSWindow?
     ) {
         // MARK: Layer 0 — Base Full-Body Arbitration + SLERP Crossfade
@@ -138,20 +168,26 @@ final class AnimationMixer {
 
         switch activeBodySource {
         case .authorPose:
+            let arousal = emotionStateMachine?.axes[2].value ?? 0
             poseController.applyProceduralFrame(
                 to: model,
                 restTransforms: poseController.restNodeTransforms,
+                recipeStore: recipeStore,
                 elapsed: elapsed,
-                idleBreathingEnabled: idleBreathingEnabled
+                idleBreathingEnabled: idleBreathingEnabled,
+                emotionArousal: arousal
             )
         case .vrma:
             poseController.applyBasePose(to: model, restTransforms: poseController.restNodeTransforms)
             if !vrmaPlayer.advanceAndApply(dt: Float(dt), model: model) {
+                let arousal = emotionStateMachine?.axes[2].value ?? 0
                 poseController.applyProceduralFrame(
                     to: model,
                     restTransforms: poseController.restNodeTransforms,
+                    recipeStore: recipeStore,
                     elapsed: elapsed,
-                    idleBreathingEnabled: idleBreathingEnabled
+                    idleBreathingEnabled: idleBreathingEnabled,
+                    emotionArousal: arousal
                 )
             }
         case .externalVMC:
@@ -159,8 +195,22 @@ final class AnimationMixer {
             _ = externalChannel.applyBonesOnly(to: model)
             poseController.applyHandGestureOverrides(to: model, recipeStore: recipeStore)
         case .ardy:
-            poseController.applyBasePose(to: model, restTransforms: poseController.restNodeTransforms)
-            _ = ardyChannel.applyBonesOnly(to: model)
+            if poseMode == .sit {
+                // Keep the procedurally posed lower body seated and let ARDY drive upper body only.
+                let arousal = emotionStateMachine?.axes[2].value ?? 0
+                poseController.applyProceduralFrame(
+                    to: model,
+                    restTransforms: poseController.restNodeTransforms,
+                    recipeStore: recipeStore,
+                    elapsed: elapsed,
+                    idleBreathingEnabled: false,
+                    emotionArousal: arousal
+                )
+                _ = ardyChannel.applyBonesOnly(to: model, boneFilter: Self.upperBodyBoneMask)
+            } else {
+                poseController.applyBasePose(to: model, restTransforms: poseController.restNodeTransforms)
+                _ = ardyChannel.applyBonesOnly(to: model)
+            }
             poseController.applyHandGestureOverrides(to: model, recipeStore: recipeStore, applyRelaxedNatural: true)
         }
 
@@ -209,6 +259,25 @@ final class AnimationMixer {
             )
         }
 
+        // Layer 1b — Contrapposto Hierarchical Mouse LookAt (Eyes + Head + Neck + Counter-Rolling Torso,
+        // automatically attenuating torso to 0 during ARDY/VRMA and fading out when orbiting behind character)
+        let eyeAndBlinkCaptured = isEyeAndBlinkCaptured
+        lookAtRig.apply(
+            to: model,
+            renderer: renderer,
+            enabled: expressionMixer.eyeTrackingEnabled,
+            poseMode: poseMode,
+            activeBodySource: activeBodySource,
+            isEyeAndBlinkCaptured: eyeAndBlinkCaptured,
+            cameraEyeWorld: cameraEyeWorld,
+            cameraTargetWorld: cameraTargetWorld,
+            avatarWorldPosition: avatarWorldPosition,
+            avatarWorldYaw: avatarWorldYaw,
+            window: window,
+            elapsed: elapsed,
+            dt: dt
+        )
+
         model.updateNodeTransforms()
 
         // MARK: Layer 2 — Split-Track Facial BlendShapes (Mouth/UpperFace vs Gaze & Auto-Blink)
@@ -226,7 +295,6 @@ final class AnimationMixer {
             if renderer.lookAtController?.enabled == false {
                 renderer.lookAtController?.enabled = true
             }
-            expressionMixer.updateLookAt(on: renderer, poseMode: poseMode, window: window)
             nextFace = .audioFace
         } else if externalChannel.hasFreshFrame && externalChannel.receivedBlendShapeCount > 0 {
             audioFaceChannel.clearBlendShapesIfNeeded(on: renderer, expressionMixer: expressionMixer)
@@ -247,7 +315,6 @@ final class AnimationMixer {
             if renderer.lookAtController?.enabled == false {
                 renderer.lookAtController?.enabled = true
             }
-            expressionMixer.updateLookAt(on: renderer, poseMode: poseMode, window: window)
             nextFace = .vrma
         } else {
             audioFaceChannel.clearBlendShapesIfNeeded(on: renderer, expressionMixer: expressionMixer)
@@ -256,7 +323,6 @@ final class AnimationMixer {
             if renderer.lookAtController?.enabled == false {
                 renderer.lookAtController?.enabled = true
             }
-            expressionMixer.updateLookAt(on: renderer, poseMode: poseMode, window: window)
             nextFace = .procedural
         }
 
